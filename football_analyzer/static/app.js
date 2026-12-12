@@ -1,0 +1,1205 @@
+/* Football Quant Analyzer — Dual-Mode (Local Server + Serverless GitHub Pages Mobile PWA) */
+
+let APP_STATUS = null;
+let STATIC_SNAPSHOT = null; // Non-null when running in Cloud Static Mode (GitHub Pages)
+let RANKINGS_DATA = [];
+let RANKINGS_SORT = { key: "elo", asc: false };
+let SEARCH_TIMER = null;
+
+function pct(v, digits = 1) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "-";
+  return `${(v * 100).toFixed(digits)}%`;
+}
+
+function signedPct(v, digits = 1) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "-";
+  const num = v * 100;
+  return `${num >= 0 ? "+" : ""}${num.toFixed(digits)}%`;
+}
+
+function esc(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function showToast(msg, duration = 3400) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove("show"), duration);
+}
+
+function switchTab(tab) {
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tab}`);
+  });
+  if (tab === "rankings" && RANKINGS_DATA.length === 0) {
+    loadRankings();
+  }
+  if (tab === "analyzer" && document.getElementById("an-home").options.length === 0) {
+    loadAnalyzerTeams();
+  }
+  if (tab === "backtest" && STATIC_SNAPSHOT) {
+    runBacktest();
+  }
+}
+
+async function apiGet(url) {
+  const r = await fetch(url);
+  return await r.json();
+}
+
+async function apiPost(url, body = {}) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return await r.json();
+}
+
+/* ---------------- Mode Detection (Live Server vs Static Cloud) ---------------- */
+async function detectAndInitMode(bustCache = false) {
+  const isLocalHost =
+    location.hostname === "127.0.0.1" || location.hostname === "localhost";
+
+  if (isLocalHost) {
+    try {
+      const r = await fetch("/api/status");
+      const ct = r.headers.get("content-type") || "";
+      if (r.ok && ct.includes("application/json")) {
+        STATIC_SNAPSHOT = null;
+        return await r.json();
+      }
+    } catch (_) {
+      // Fallback to static snapshot (e.g. testing dist/ via local http.server)
+    }
+  }
+
+  // Load GitHub Pages static snapshot
+  const qs = bustCache ? `?t=${Date.now()}` : "";
+  const resp = await fetch(`data/snapshot.json${qs}`);
+  if (!resp.ok) {
+    throw new Error("無法載入雲端數據快照 (data/snapshot.json)");
+  }
+  STATIC_SNAPSHOT = await resp.json();
+  applyStaticModeUI();
+  return STATIC_SNAPSHOT.status;
+}
+
+function applyStaticModeUI() {
+  const btn = document.getElementById("btn-refresh");
+  if (btn) {
+    btn.innerHTML = `<span>☁️ 重新整理雲端快照</span>`;
+  }
+  // In static mode, show clear badge in Backtest tab
+  const btBtn = document.getElementById("btn-run-bt");
+  if (btBtn) {
+    btBtn.innerHTML = `<span>📊 檢視預跑 Walk-Forward 回測</span>`;
+  }
+}
+
+/* ---------------- Client-Side Math Helpers (Static Mobile Odds Simulator) ---------------- */
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function factorial(n) {
+  let r = 1;
+  for (let i = 2; i <= n; i++) r *= i;
+  return r;
+}
+
+function poissonPmf(k, lam) {
+  const l = Math.max(0.05, lam);
+  return Math.exp(-l) * Math.pow(l, k) / factorial(k);
+}
+
+function dcTau(x, y, lam, mu, rho) {
+  if (x === 0 && y === 0) return Math.max(0.01, 1 - lam * mu * rho);
+  if (x === 0 && y === 1) return Math.max(0.01, 1 + lam * rho);
+  if (x === 1 && y === 0) return Math.max(0.01, 1 + mu * rho);
+  if (x === 1 && y === 1) return Math.max(0.01, 1 - rho);
+  return 1.0;
+}
+
+function devigOdds(arr) {
+  if (arr.some((o) => !o || o <= 1.0)) return arr.map(() => null);
+  const inv = arr.map((o) => 1.0 / o);
+  const sum = inv.reduce((a, b) => a + b, 0);
+  return sum > 0 ? inv.map((p) => p / sum) : arr.map(() => null);
+}
+
+function calcKellyPct(prob, odds, fraction = 0.25, maxPct = 0.05) {
+  if (!odds || odds <= 1.0 || prob <= 0) return 0;
+  const b = odds - 1.0;
+  const full = (b * prob - (1.0 - prob)) / b;
+  if (full <= 0) return 0;
+  return Math.min(maxPct, full * fraction) * 100.0;
+}
+
+function parseOptOdd(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 1.0 ? n : null;
+}
+
+function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25) {
+  const an = JSON.parse(JSON.stringify(baseAnalysis));
+  const ens = an.ensemble;
+  const g = an.goals;
+  const fair1x2 = devigOdds([oddsH, oddsD, oddsA]);
+  const fairOU = devigOdds([oddsO25, oddsU25]);
+
+  const defs = [
+    ["1X2", "H", `主勝 (${an.home_team})`, ens.H, oddsH, fair1x2[0]],
+    ["1X2", "D", "和局 (Draw)", ens.D, oddsD, fair1x2[1]],
+    ["1X2", "A", `客勝 (${an.away_team})`, ens.A, oddsA, fair1x2[2]],
+    ["OU25", "O25", "大球 > 2.5", g.over_25, oddsO25, fairOU[0]],
+    ["OU25", "U25", "小球 < 2.5", g.under_25, oddsU25, fairOU[1]],
+  ];
+
+  an.markets = defs.map(([mtype, code, label, prob, odd, fairP]) => {
+    const ev = odd ? prob * odd - 1.0 : null;
+    const edge = fairP !== null ? prob - fairP : null;
+    const kellyPct = odd ? calcKellyPct(prob, odd) : 0;
+    return {
+      market: mtype,
+      selection: code,
+      label,
+      model_prob: Number(prob.toFixed(4)),
+      fair_odds: Number((1.0 / Math.max(prob, 0.01)).toFixed(2)),
+      book_odds: odd ? Number(odd.toFixed(2)) : null,
+      implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+      ev: ev !== null ? Number(ev.toFixed(4)) : null,
+      edge: edge !== null ? Number(edge.toFixed(4)) : null,
+      kelly_pct: Number(kellyPct.toFixed(2)),
+    };
+  });
+
+  const vbs = an.markets.filter((m) => m.ev !== null && m.ev > 0).sort((a, b) => b.ev - a.ev);
+  an.best_value_bet = vbs[0] || null;
+  return an;
+}
+
+function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, oddsU25) {
+  // 1. If this exact fixture exists in the precomputed snapshot, preserve exact Python ML+Ensemble and recalculate EV with user's custom odds!
+  const existing = (STATIC_SNAPSHOT.fixtures || []).find(
+    (f) => f.league === league && f.analysis.home_team === home && f.analysis.away_team === away
+  );
+  if (existing) {
+    return rebuildMarketsAndEV(existing.analysis, oddsH, oddsD, oddsA, oddsO25, oddsU25);
+  }
+
+  // 2. Otherwise compute Dixon-Coles Poisson + Elo + Rules locally in JS using exported league params
+  const model = STATIC_SNAPSHOT.sim_models?.[league];
+  if (!model || !model.teams[home] || !model.teams[away]) {
+    return null;
+  }
+  const ht = model.teams[home];
+  const at = model.teams[away];
+  const lamH = clamp(model.avg_home_goals * ht.att * at.def, 0.25, 4.2);
+  const lamA = clamp(model.avg_away_goals * at.att * ht.def, 0.20, 3.8);
+
+  const mg = 6;
+  const matrix = Array.from({ length: mg + 1 }, () => Array(mg + 1).fill(0));
+  let total = 0;
+  for (let i = 0; i <= mg; i++) {
+    const pi = poissonPmf(i, lamH);
+    for (let j = 0; j <= mg; j++) {
+      const pj = poissonPmf(j, lamA);
+      const v = pi * pj * dcTau(i, j, lamH, lamA, model.rho);
+      matrix[i][j] = v;
+      total += v;
+    }
+  }
+  let pH = 0, pD = 0, pA = 0, pU15 = 0, pU25 = 0, pU35 = 0, pBtts = 0;
+  const scores = [];
+  for (let i = 0; i <= mg; i++) {
+    for (let j = 0; j <= mg; j++) {
+      matrix[i][j] /= total;
+      const p = matrix[i][j];
+      if (i > j) pH += p;
+      else if (i === j) pD += p;
+      else pA += p;
+      if (i + j <= 1) pU15 += p;
+      if (i + j <= 2) pU25 += p;
+      if (i + j <= 3) pU35 += p;
+      if (i >= 1 && j >= 1) pBtts += p;
+      scores.push({ score: `${i}-${j}`, home: i, away: j, prob: Number(p.toFixed(4)) });
+    }
+  }
+  scores.sort((a, b) => b.prob - a.prob);
+  const heatmap = matrix.slice(0, 6).map((row) => row.slice(0, 6).map((v) => Number(v.toFixed(4))));
+
+  // Elo 1X2
+  const diff = ht.elo + model.elo_home_adv - at.elo;
+  const eH = 1.0 / (1.0 + Math.pow(10, -diff / 400.0));
+  const eD = clamp(0.285 * Math.exp(-Math.pow(diff / 280.0, 2)), 0.08, 0.34);
+  const rem = 1.0 - eD;
+  const eloProbs = { H: rem * eH, D: eD, A: rem * (1.0 - eH) };
+  const poiProbs = { H: pH, D: pD, A: pA };
+
+  // Blend Poisson (65%) + Elo (35%) in client-side custom matchup simulator
+  const ens = {
+    H: Number((0.65 * poiProbs.H + 0.35 * eloProbs.H).toFixed(4)),
+    D: Number((0.65 * poiProbs.D + 0.35 * eloProbs.D).toFixed(4)),
+    A: Number((0.65 * poiProbs.A + 0.35 * eloProbs.A).toFixed(4)),
+  };
+
+  const pairKey = [home, away].sort().join("|||");
+  const h2h = model.h2h?.[pairKey] || [];
+  const formScore = clamp(50 + (ht.ppg5 - at.ppg5) * 18, 5, 95);
+  const venueScore = clamp(50 + (ht.home_ppg - at.away_ppg) * 16, 5, 95);
+  const shotScore = clamp(50 + (ht.sot_ratio5 - at.sot_ratio5) * 110, 5, 95);
+  const eloScore = clamp(50 + (ht.elo + 45 - at.elo) * 0.14, 5, 95);
+  const homeRule = Number((0.28 * formScore + 0.26 * venueScore + 0.22 * shotScore + 0.24 * eloScore).toFixed(1));
+
+  const tags = [];
+  if (ht.home_ppg >= 2.0) tags.push({ text: "主場強勢", tone: "emerald" });
+  if (at.away_ppg >= 1.8) tags.push({ text: "客戰硬淨", tone: "sky" });
+  if (1 - pU25 >= 0.60) tags.push({ text: "大球格局 (O2.5)", tone: "amber" });
+  if (pBtts >= 0.60) tags.push({ text: "雙方易入球", tone: "amber" });
+  tags.push({ text: "手機即時模擬 (Poisson+Elo)", tone: "slate" });
+
+  const base = {
+    league,
+    home_team: home,
+    away_team: away,
+    elo: { home: ht.elo, away: at.elo, diff: Number((ht.elo - at.elo).toFixed(1)) },
+    ensemble: ens,
+    submodels: {
+      poisson: { H: Number(pH.toFixed(4)), D: Number(pD.toFixed(4)), A: Number(pA.toFixed(4)) },
+      elo: { H: Number(eloProbs.H.toFixed(4)), D: Number(eloProbs.D.toFixed(4)), A: Number(eloProbs.A.toFixed(4)) },
+      ml: { H: ens.H, D: ens.D, A: ens.A },
+    },
+    goals: {
+      xg_home: Number(lamH.toFixed(2)),
+      xg_away: Number(lamA.toFixed(2)),
+      over_15: Number((1 - pU15).toFixed(4)),
+      over_25: Number((1 - pU25).toFixed(4)),
+      under_25: Number(pU25.toFixed(4)),
+      over_35: Number((1 - pU35).toFixed(4)),
+      btts_yes: Number(pBtts.toFixed(4)),
+      btts_no: Number((1 - pBtts).toFixed(4)),
+      top_scores: scores.slice(0, 6),
+      score_matrix: heatmap,
+    },
+    markets: [],
+    best_value_bet: null,
+    rules: {
+      home_rule_score: homeRule,
+      away_rule_score: Number((100 - homeRule).toFixed(1)),
+      signal_score: Math.round(clamp(25 + Math.abs(homeRule - 50) * 1.4, 15, 95)),
+      dimensions: [
+        { name: "近5場狀態", score: Number(formScore.toFixed(1)) },
+        { name: "主客場績效", score: Number(venueScore.toFixed(1)) },
+        { name: "射正壓制力", score: Number(shotScore.toFixed(1)) },
+        { name: "Elo 戰力差", score: Number(eloScore.toFixed(1)) },
+      ],
+      tags,
+    },
+    ml_explain: [],
+    home_stats: ht,
+    away_stats: at,
+    h2h,
+  };
+  return rebuildMarketsAndEV(base, oddsH, oddsD, oddsA, oddsO25, oddsU25);
+}
+
+/* ---------------- Status & Data Refresh ---------------- */
+async function loadStatus(bustCache = false) {
+  try {
+    const data = await detectAndInitMode(bustCache);
+    APP_STATUS = data;
+    const totalMatches = (data.leagues || []).reduce((acc, l) => acc + (l.matches || 0), 0);
+    const readyLeagues = (data.leagues || []).filter((l) => l.ready).length;
+
+    document.getElementById("kpi-total-matches").textContent = totalMatches.toLocaleString();
+    document.getElementById("kpi-leagues-ready").textContent =
+      `已就緒 ${readyLeagues}/${(data.leagues || []).length} 個聯賽`;
+    document.getElementById("kpi-fixtures").textContent = String(data.fixtures_count || 0);
+
+    const pill = document.getElementById("status-pill");
+    if (STATIC_SNAPSHOT) {
+      pill.textContent = `☁️ 雲端更新：${data.updated_at || "-"}`;
+    } else if (data.updated_at) {
+      pill.textContent = `最後更新：${data.updated_at}`;
+    } else {
+      pill.textContent = "尚未下載數據 — 請點擊右側「一鍵更新」";
+    }
+    updateBacktestSeasons();
+  } catch (e) {
+    document.getElementById("status-pill").textContent = `載入狀態失敗：${e.message}`;
+  }
+}
+
+async function refreshData() {
+  const btn = document.getElementById("btn-refresh");
+  if (STATIC_SNAPSHOT) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner"></span><span>重新載入雲端快照...</span>`;
+    try {
+      await loadStatus(true);
+      await loadFixtures();
+      RANKINGS_DATA = [];
+      showToast("已重新讀取最新雲端數據快照！（每日由 GitHub Actions 自動更新）");
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `<span>☁️ 重新整理雲端快照</span>`;
+    }
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner"></span><span>正在抓取五大聯賽＋賽程...</span>`;
+  try {
+    const res = await apiPost("/api/refresh");
+    if (res.ok) {
+      const s = res.summary || {};
+      const errNote = s.errors && s.errors.length ? `（部分聯賽提示：${s.errors.length} 項）` : "";
+      showToast(`數據更新完成！已載入 ${s.fixtures_count || 0} 場即將開賽賽程 ${errNote}`, 4500);
+      await loadStatus();
+      await loadFixtures();
+      RANKINGS_DATA = [];
+      await loadAnalyzerTeams();
+    } else {
+      showToast("更新失敗，請檢查網路連線");
+    }
+  } catch (e) {
+    showToast(`更新發生錯誤：${e.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<span>🔄 一鍵更新數據與賽程</span>`;
+  }
+}
+
+/* ---------------- Tab 1: Match Screener ---------------- */
+function debouncedFixtures() {
+  clearTimeout(SEARCH_TIMER);
+  SEARCH_TIMER = setTimeout(loadFixtures, 180);
+}
+
+function renderFormDots(formArr) {
+  if (!formArr || !formArr.length) return `<span class="text-muted">-</span>`;
+  return `<span class="form-strip">${formArr
+    .map((c) => `<span class="form-dot form-${c}">${c}</span>`)
+    .join("")}</span>`;
+}
+
+async function loadFixtures() {
+  const league = document.getElementById("filter-league").value;
+  const minEv = Number(document.getElementById("filter-min-ev").value);
+  const q = document.getElementById("filter-search").value.trim().toLowerCase();
+  const onlyOdds = document.getElementById("filter-only-odds").checked;
+
+  const container = document.getElementById("fixtures-container");
+  if (!STATIC_SNAPSHOT) {
+    container.innerHTML = `<div class="empty-state">正在計算混合模型預測...</div>`;
+  }
+
+  try {
+    let list = [];
+    if (STATIC_SNAPSHOT) {
+      list = (STATIC_SNAPSHOT.fixtures || []).filter((item) => {
+        if (league !== "ALL" && item.league !== league) return false;
+        const an = item.analysis;
+        if (q && !an.home_team.toLowerCase().includes(q) && !an.away_team.toLowerCase().includes(q)) {
+          return false;
+        }
+        if (onlyOdds && !(item.odds?.H && item.odds?.D && item.odds?.A)) return false;
+        const bv = an.best_value_bet;
+        const evPct = bv && bv.ev !== null ? bv.ev * 100.0 : -999;
+        if (minEv > -50 && evPct < minEv) return false;
+        return true;
+      });
+    } else {
+      const url = `/api/fixtures?league=${encodeURIComponent(league)}&min_ev=${encodeURIComponent(minEv)}&q=${encodeURIComponent(q)}&only_odds=${onlyOdds ? "1" : "0"}`;
+      const data = await apiGet(url);
+      list = data.fixtures || [];
+    }
+
+    const valueList = list.filter((x) => x.analysis.best_value_bet && x.analysis.best_value_bet.ev > 0);
+    document.getElementById("kpi-value-bets").textContent = String(valueList.length);
+    if (valueList.length > 0) {
+      const top = valueList[0];
+      const bv = top.analysis.best_value_bet;
+      document.getElementById("kpi-best-ev").textContent = signedPct(bv.ev, 1);
+      document.getElementById("kpi-best-match").textContent =
+        `${top.analysis.home_team} vs ${top.analysis.away_team} (${bv.label})`;
+    } else {
+      document.getElementById("kpi-best-ev").textContent = "-";
+      document.getElementById("kpi-best-match").textContent = "可於對戰模擬手動輸入馬會賠率";
+    }
+
+    if (list.length === 0) {
+      container.innerHTML = `
+        <div class="card empty-state" style="grid-column: 1 / -1;">
+          目前篩選條件下未有即將開賽賽程。<br/>
+          你可以調低最低 EV% 篩選，或者切換到 <b>「🔬 自訂對戰與賠率模擬」</b> 手動選擇任何兩支球隊與馬會賠率進行即時分析。
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = list.map((item) => renderFixtureCard(item)).join("");
+  } catch (e) {
+    container.innerHTML = `<div class="empty-state">載入賽程失敗：${esc(e.message)}</div>`;
+  }
+}
+
+function renderFixtureCard(item) {
+  const an = item.analysis;
+  const ens = an.ensemble;
+  const goals = an.goals;
+  const bv = an.best_value_bet;
+  const hasVal = bv && bv.ev > 0;
+
+  const hPct = Math.round(ens.H * 100);
+  const dPct = Math.round(ens.D * 100);
+  const aPct = Math.max(0, 100 - hPct - dPct);
+
+  const oddsH = item.odds.H ? `@${item.odds.H.toFixed(2)}` : "";
+  const oddsD = item.odds.D ? `@${item.odds.D.toFixed(2)}` : "";
+  const oddsA = item.odds.A ? `@${item.odds.A.toFixed(2)}` : "";
+
+  const bannerHtml = hasVal
+    ? `<div class="value-banner">
+         <div>
+           <b class="text-pos">💎 價值訊號：${esc(bv.label)}</b>
+           <span class="text-muted"> @${bv.book_odds.toFixed(2)}（模型公平 ${bv.fair_odds.toFixed(2)}）</span>
+         </div>
+         <div>
+           <span class="text-gold">EV ${signedPct(bv.ev, 1)}</span>
+           <span class="text-muted"> | 凱利 ${bv.kelly_pct.toFixed(1)}%</span>
+         </div>
+       </div>`
+    : `<div class="value-banner neutral">
+         <span>模型傾向：<b>${esc(an.top_pick.label)}</b> (${pct(an.top_pick.prob)})</span>
+         <span>${item.odds.H ? "莊家賠率暫無明顯溢價" : "未附賠率 — 點擊下方手動輸入"}</span>
+       </div>`;
+
+  const tagsHtml = (an.rules.tags || [])
+    .map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`)
+    .join("");
+
+  const payload = encodeURIComponent(
+    JSON.stringify({
+      league: item.league,
+      home: an.home_team,
+      away: an.away_team,
+      odds: item.odds,
+    })
+  );
+
+  return `
+    <div class="fixture-card ${hasVal ? "has-value" : ""}">
+      <div class="fx-head">
+        <div>
+          <span class="league-badge">${esc(item.league_zh)}</span>
+          <span style="margin-left:6px;">${esc(item.date)} ${esc(item.time || "")}</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span class="text-muted">規則訊號 ${an.rules.signal_score}</span>
+          <span class="grade-badge grade-${esc(an.grade)}">${esc(an.grade)} 級</span>
+        </div>
+      </div>
+
+      <div class="fx-teams">
+        <div class="team-box">
+          <div class="team-name">${esc(an.home_team)}</div>
+          <div class="team-meta">Elo ${an.elo.home} · ${renderFormDots(an.home_stats.form5)}</div>
+        </div>
+        <div class="vs-pill">VS</div>
+        <div class="team-box away">
+          <div class="team-name">${esc(an.away_team)}</div>
+          <div class="team-meta">${renderFormDots(an.away_stats.form5)} · Elo ${an.elo.away}</div>
+        </div>
+      </div>
+
+      <div class="prob-bar-wrap">
+        <div class="prob-labels">
+          <span style="color:#34d399;">主勝 ${hPct}% ${oddsH}</span>
+          <span class="text-muted">和 ${dPct}% ${oddsD}</span>
+          <span style="color:#38bdf8;">客勝 ${aPct}% ${oddsA}</span>
+        </div>
+        <div class="prob-bar">
+          <div class="prob-h" style="width:${hPct}%"></div>
+          <div class="prob-d" style="width:${dPct}%"></div>
+          <div class="prob-a" style="width:${aPct}%"></div>
+        </div>
+      </div>
+
+      <div class="fx-metrics">
+        <div>
+          <div class="fx-metric-lbl">預期入球 xG</div>
+          <div class="fx-metric-val">${goals.xg_home} - ${goals.xg_away}</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">大球 2.5</div>
+          <div class="fx-metric-val">${pct(goals.over_25, 0)}</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">雙方入球</div>
+          <div class="fx-metric-val">${pct(goals.btts_yes, 0)}</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">最可能波膽</div>
+          <div class="fx-metric-val">${goals.top_scores[0]?.score || "-"} (${pct(goals.top_scores[0]?.prob, 0)})</div>
+        </div>
+      </div>
+
+      ${bannerHtml}
+
+      <div class="tags-row">${tagsHtml}</div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
+        <span class="text-muted" style="font-size:11px;">來源：${esc(item.source)}</span>
+        <button class="btn btn-sm" onclick="openInAnalyzer('${payload}')">🔬 深入分析 / 自訂賠率</button>
+      </div>
+    </div>
+  `;
+}
+
+async function openInAnalyzer(encodedPayload) {
+  const p = JSON.parse(decodeURIComponent(encodedPayload));
+  switchTab("analyzer");
+  document.getElementById("an-league").value = p.league;
+  await loadAnalyzerTeams(p.home, p.away);
+  document.getElementById("an-odd-h").value = p.odds?.H || "";
+  document.getElementById("an-odd-d").value = p.odds?.D || "";
+  document.getElementById("an-odd-a").value = p.odds?.A || "";
+  document.getElementById("an-odd-o25").value = p.odds?.O25 || "";
+  document.getElementById("an-odd-u25").value = p.odds?.U25 || "";
+  await runMatchAnalysis();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+/* ---------------- Tab 2: Custom Matchup Analyzer ---------------- */
+async function loadAnalyzerTeams(preHome = null, preAway = null) {
+  const league = document.getElementById("an-league").value;
+  let allTeams = [];
+  if (STATIC_SNAPSHOT) {
+    allTeams = (STATIC_SNAPSHOT.rankings?.[league] || []).map((t) => t.team);
+  } else {
+    const data = await apiGet(`/api/teams?league=${encodeURIComponent(league)}`);
+    const teams = (data.teams || []).map((t) => t.team);
+    allTeams = teams.length ? teams : (data.all_teams || []);
+  }
+  const homeSel = document.getElementById("an-home");
+  const awaySel = document.getElementById("an-away");
+
+  homeSel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  awaySel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+
+  if (preHome && allTeams.includes(preHome)) {
+    homeSel.value = preHome;
+  }
+  if (preAway && allTeams.includes(preAway)) {
+    awaySel.value = preAway;
+  } else if (allTeams.length > 1) {
+    awaySel.selectedIndex = 1;
+  }
+}
+
+function swapTeams() {
+  const h = document.getElementById("an-home");
+  const a = document.getElementById("an-away");
+  const tmp = h.value;
+  h.value = a.value;
+  a.value = tmp;
+}
+
+async function runMatchAnalysis() {
+  const league = document.getElementById("an-league").value;
+  const home = document.getElementById("an-home").value;
+  const away = document.getElementById("an-away").value;
+  if (!home || !away || home === away) {
+    showToast("請選擇兩支唔同嘅球隊");
+    return;
+  }
+
+  const out = document.getElementById("analyzer-output");
+  if (STATIC_SNAPSHOT) {
+    const an = simulateStaticMatch(
+      league,
+      home,
+      away,
+      parseOptOdd(document.getElementById("an-odd-h").value),
+      parseOptOdd(document.getElementById("an-odd-d").value),
+      parseOptOdd(document.getElementById("an-odd-a").value),
+      parseOptOdd(document.getElementById("an-odd-o25").value),
+      parseOptOdd(document.getElementById("an-odd-u25").value)
+    );
+    if (!an) {
+      out.innerHTML = `<div class="card empty-state">找不到該對戰組合嘅模型參數。</div>`;
+      return;
+    }
+    renderDetailedAnalysis(an);
+    return;
+  }
+
+  const params = new URLSearchParams({
+    league,
+    home,
+    away,
+    odds_h: document.getElementById("an-odd-h").value,
+    odds_d: document.getElementById("an-odd-d").value,
+    odds_a: document.getElementById("an-odd-a").value,
+    odds_o25: document.getElementById("an-odd-o25").value,
+    odds_u25: document.getElementById("an-odd-u25").value,
+  });
+
+  out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
+  const res = await apiGet(`/api/match_analyze?${params.toString()}`);
+  if (!res.ok) {
+    out.innerHTML = `<div class="card empty-state">${esc(res.error)}</div>`;
+    return;
+  }
+  renderDetailedAnalysis(res.analysis);
+}
+
+function renderDetailedAnalysis(an) {
+  const ens = an.ensemble;
+  const sub = an.submodels;
+  const g = an.goals;
+
+  const mat = g.score_matrix || [];
+  let maxP = 0.01;
+  mat.forEach((row) => row.forEach((v) => { if (v > maxP) maxP = v; }));
+
+  let heatRows = "";
+  for (let i = 0; i < mat.length; i++) {
+    let cells = `<th>主 ${i}</th>`;
+    for (let j = 0; j < mat[i].length; j++) {
+      const p = mat[i][j];
+      const alpha = Math.min(0.85, (p / maxP) * 0.78 + 0.04);
+      const bg = i > j
+        ? `rgba(16, 185, 129, ${alpha.toFixed(2)})`
+        : i < j
+          ? `rgba(56, 189, 248, ${alpha.toFixed(2)})`
+          : `rgba(148, 163, 184, ${alpha.toFixed(2)})`;
+      cells += `<td class="heatmap-cell" style="background:${bg}; color:#f8fafc;">${(p * 100).toFixed(1)}%</td>`;
+    }
+    heatRows += `<tr>${cells}</tr>`;
+  }
+
+  const mktRows = (an.markets || [])
+    .map((m) => {
+      const evCls = m.ev === null ? "text-muted" : (m.ev > 0 ? "text-pos" : "text-neg");
+      return `
+        <tr>
+          <td><b>${esc(m.label)}</b></td>
+          <td>${pct(m.model_prob)}</td>
+          <td>${m.fair_odds.toFixed(2)}</td>
+          <td>${m.book_odds ? m.book_odds.toFixed(2) : "-"}</td>
+          <td>${m.implied_prob ? pct(m.implied_prob) : "-"}</td>
+          <td class="${evCls}">${m.ev !== null ? signedPct(m.ev) : "-"}</td>
+          <td>${m.kelly_pct > 0 ? `<span class="text-gold">${m.kelly_pct.toFixed(2)}%</span>` : "-"}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const dimHtml = (an.rules.dimensions || [])
+    .map((d) => {
+      const color = d.score >= 55 ? "#10b981" : d.score <= 45 ? "#38bdf8" : "#94a3b8";
+      return `
+        <div class="dim-row">
+          <span>${esc(d.name)}</span>
+          <div class="dim-track">
+            <div class="dim-mid"></div>
+            <div class="dim-fill" style="width:${d.score}%; background:${color};"></div>
+          </div>
+          <span style="text-align:right; font-weight:700;">${d.score.toFixed(0)}</span>
+        </div>`;
+    })
+    .join("");
+
+  const mlMax = Math.max(0.2, ...(an.ml_explain || []).map((x) => Math.abs(x.impact)));
+  const mlHtml = (an.ml_explain || [])
+    .map((x) => {
+      const width = Math.min(100, (Math.abs(x.impact) / mlMax) * 100);
+      const favorsHome = x.impact >= 0;
+      const color = favorsHome ? "#10b981" : "#38bdf8";
+      return `
+        <div class="dim-row">
+          <span>${esc(x.label)}</span>
+          <div class="dim-track">
+            <div class="dim-fill" style="width:${width.toFixed(0)}%; background:${color};"></div>
+          </div>
+          <span style="text-align:right; color:${color}; font-weight:700;">${favorsHome ? "+" : ""}${x.impact.toFixed(2)}</span>
+        </div>`;
+    })
+    .join("");
+
+  const renderRecentTable = (title, matches) => `
+    <div class="card">
+      <div class="card-title">${esc(title)}（近 5 場）</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>日期</th><th>對手</th><th>主/客</th><th>比數</th><th>賽果</th></tr></thead>
+          <tbody>
+            ${(matches || [])
+              .map(
+                (r) => `<tr>
+                  <td class="text-muted">${esc(r.date)}</td>
+                  <td>${esc(r.opponent)}</td>
+                  <td>${r.venue === "H" ? "主" : "客"}</td>
+                  <td><b>${r.gf}-${r.ga}</b></td>
+                  <td><span class="form-dot form-${r.res}">${r.res}</span></td>
+                </tr>`
+              )
+              .join("") || `<tr><td colspan="5" class="text-muted">暫無紀錄</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  const h2hRows = (an.h2h || [])
+    .map(
+      (r) => `<tr>
+        <td class="text-muted">${esc(r.date)}</td>
+        <td>${esc(r.home)}</td>
+        <td><b>${r.hg} - ${r.ag}</b></td>
+        <td>${esc(r.away)}</td>
+      </tr>`
+    )
+    .join("");
+
+  document.getElementById("analyzer-output").innerHTML = `
+    <div class="card">
+      <div class="fx-teams" style="margin-bottom:14px;">
+        <div class="team-box">
+          <div class="team-name" style="font-size:19px;">${esc(an.home_team)} <span class="text-muted" style="font-size:12px;">(主)</span></div>
+          <div class="team-meta">Elo ${an.elo.home} · 規則分 ${an.rules.home_rule_score} · ${renderFormDots(an.home_stats.form5)}</div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:20px; font-weight:800;">${g.xg_home} <span class="text-muted">:</span> ${g.xg_away}</div>
+          <div class="text-muted" style="font-size:11px;">Poisson 預期入球</div>
+        </div>
+        <div class="team-box away">
+          <div class="team-name" style="font-size:19px;"><span class="text-muted" style="font-size:12px;">(客)</span> ${esc(an.away_team)}</div>
+          <div class="team-meta">${renderFormDots(an.away_stats.form5)} · 規則分 ${an.rules.away_rule_score} · Elo ${an.elo.away}</div>
+        </div>
+      </div>
+
+      <div class="tags-row" style="margin-bottom:14px;">
+        ${(an.rules.tags || []).map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`).join("")}
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>模型 / 來源</th>
+              <th>主勝 (${esc(an.home_team)})</th>
+              <th>和局</th>
+              <th>客勝 (${esc(an.away_team)})</th>
+              <th>大球 2.5</th>
+              <th>雙進 BTTS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="background:rgba(16,185,129,0.08);">
+              <td><b>⭐ 混合綜合模型</b></td>
+              <td class="text-pos">${pct(ens.H)}</td>
+              <td><b>${pct(ens.D)}</b></td>
+              <td style="color:#38bdf8; font-weight:700;">${pct(ens.A)}</td>
+              <td><b>${pct(g.over_25)}</b></td>
+              <td><b>${pct(g.btts_yes)}</b></td>
+            </tr>
+            <tr>
+              <td>Dixon-Coles Poisson</td>
+              <td>${pct(sub.poisson.H)}</td>
+              <td>${pct(sub.poisson.D)}</td>
+              <td>${pct(sub.poisson.A)}</td>
+              <td>${pct(g.over_25)}</td>
+              <td>${pct(g.btts_yes)}</td>
+            </tr>
+            <tr>
+              <td>動態 Elo 模型</td>
+              <td>${pct(sub.elo.H)}</td>
+              <td>${pct(sub.elo.D)}</td>
+              <td>${pct(sub.elo.A)}</td>
+              <td class="text-muted">-</td>
+              <td class="text-muted">-</td>
+            </tr>
+            <tr>
+              <td>邏輯回歸 ML 模型</td>
+              <td>${pct(sub.ml.H)}</td>
+              <td>${pct(sub.ml.D)}</td>
+              <td>${pct(sub.ml.A)}</td>
+              <td class="text-muted">-</td>
+              <td class="text-muted">-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">💰 盤口價值分析 (Value Bet &amp; 1/4 凱利建議注碼)</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>選項</th>
+              <th>模型勝率</th>
+              <th>公平賠率</th>
+              <th>輸入/莊家賠率</th>
+              <th>去水隱含</th>
+              <th>期望值 EV</th>
+              <th>1/4 凱利</th>
+            </tr>
+          </thead>
+          <tbody>${mktRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">🎯 Poisson 波膽機率熱力圖 (綠=主勝 / 灰=和 / 藍=客勝)</div>
+        <div class="table-wrap">
+          <table class="heatmap-table">
+            <thead>
+              <tr><th>主＼客</th><th>客0</th><th>客1</th><th>客2</th><th>客3</th><th>客4</th><th>客5</th></tr>
+            </thead>
+            <tbody>${heatRows}</tbody>
+          </table>
+        </div>
+        <div style="margin-top:12px; font-size:12px; color:var(--text-muted);">
+          最可能波膽 Top 5：
+          ${(g.top_scores || [])
+            .slice(0, 5)
+            .map((s) => `<span class="tag tag-slate" style="margin-right:4px;">${s.score} (${pct(s.prob, 1)})</span>`)
+            .join("")}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🧠 可解釋規則評分（&gt;50 利主隊，&lt;50 利客隊）</div>
+        ${dimHtml}
+        ${
+          mlHtml
+            ? `<div class="card-title" style="margin-top:18px;">🤖 ML 特徵貢獻拆解（正值利主隊，負值利客隊）</div>${mlHtml}`
+            : `<p class="text-muted" style="font-size:12px; margin-top:14px;">註：即將開賽賽事會顯示完整 ML 特徵拆解；任意自訂對賽在手機雲端版以 Poisson ＋ Elo ＋ 規則即時運算。</p>`
+        }
+      </div>
+    </div>
+
+    <div class="two-col">
+      ${renderRecentTable(an.home_team, an.home_stats.recent5_matches)}
+      ${renderRecentTable(an.away_team, an.away_stats.recent5_matches)}
+    </div>
+
+    <div class="card">
+      <div class="card-title">⚔️ 歷史對賽往績 (H2H)</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>日期</th><th>主隊</th><th>比數</th><th>客隊</th></tr></thead>
+          <tbody>${h2hRows || `<tr><td colspan="4" class="text-muted">近季暫無交手紀錄</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------------- Tab 3: Team Power Rankings ---------------- */
+async function loadRankings() {
+  const league = document.getElementById("rank-league").value;
+  const tbody = document.getElementById("rankings-tbody");
+  if (STATIC_SNAPSHOT) {
+    RANKINGS_DATA = STATIC_SNAPSHOT.rankings?.[league] || [];
+    RANKINGS_SORT = { key: "elo", asc: false };
+    renderRankingsTable();
+    return;
+  }
+  tbody.innerHTML = `<tr><td colspan="13" class="empty-state">載入戰力榜中...</td></tr>`;
+  const res = await apiGet(`/api/teams?league=${encodeURIComponent(league)}`);
+  RANKINGS_DATA = res.teams || [];
+  RANKINGS_SORT = { key: "elo", asc: false };
+  renderRankingsTable();
+}
+
+function sortRankings(key) {
+  if (RANKINGS_SORT.key === key) {
+    RANKINGS_SORT.asc = !RANKINGS_SORT.asc;
+  } else {
+    RANKINGS_SORT.key = key;
+    RANKINGS_SORT.asc = key === "team" || key === "rank" || key === "defense";
+  }
+  renderRankingsTable();
+}
+
+function renderRankingsTable() {
+  const tbody = document.getElementById("rankings-tbody");
+  const league = document.getElementById("rank-league").value;
+  if (!RANKINGS_DATA.length) {
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-state">暫無數據，請先更新數據。</td></tr>`;
+    return;
+  }
+  const sorted = [...RANKINGS_DATA].sort((a, b) => {
+    const va = a[RANKINGS_SORT.key];
+    const vb = b[RANKINGS_SORT.key];
+    if (typeof va === "string") {
+      return RANKINGS_SORT.asc ? va.localeCompare(vb) : vb.localeCompare(va);
+    }
+    return RANKINGS_SORT.asc ? va - vb : vb - va;
+  });
+
+  tbody.innerHTML = sorted
+    .map(
+      (t) => `
+      <tr style="cursor:pointer;" onclick="quickInspectTeam('${esc(league)}','${esc(t.team)}')">
+        <td class="text-muted">${t.rank}</td>
+        <td><b>${esc(t.team)}</b></td>
+        <td class="text-gold">${t.elo.toFixed(1)}</td>
+        <td class="${t.attack >= 1.15 ? "text-pos" : ""}">${t.attack.toFixed(2)}</td>
+        <td class="${t.defense <= 0.88 ? "text-pos" : (t.defense >= 1.15 ? "text-neg" : "")}">${t.defense.toFixed(2)}</td>
+        <td>${renderFormDots(t.form5)}</td>
+        <td><b>${t.ppg5.toFixed(2)}</b></td>
+        <td>${t.gf5.toFixed(1)} / ${t.ga5.toFixed(1)}</td>
+        <td>${pct(t.sot_ratio5, 1)}</td>
+        <td>${t.home_ppg.toFixed(2)}</td>
+        <td>${t.away_ppg.toFixed(2)}</td>
+        <td>${pct(t.o25_rate10, 0)}</td>
+        <td>${pct(t.btts_rate10, 0)}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function quickInspectTeam(league, team) {
+  switchTab("analyzer");
+  document.getElementById("an-league").value = league;
+  await loadAnalyzerTeams(team, null);
+  showToast(`已載入 ${team} 至對戰分析器，請選擇客隊後點擊「即時分析」`);
+}
+
+/* ---------------- Tab 4: Walk-Forward Backtest Lab ---------------- */
+function updateBacktestSeasons() {
+  if (!APP_STATUS || !APP_STATUS.leagues) return;
+  const lg = document.getElementById("bt-league").value;
+  const info = APP_STATUS.leagues.find((x) => x.code === lg);
+  const sel = document.getElementById("bt-season");
+  const seasons = info?.seasons || [];
+  sel.innerHTML =
+    `<option value="ALL">全部已載入賽季 (${seasons.join(", ") || "-"})</option>` +
+    seasons.map((s) => `<option value="${esc(s)}">20${s.slice(0, 2)}-20${s.slice(2)} 賽季 (${esc(s)})</option>`).join("");
+}
+
+async function runBacktest() {
+  const out = document.getElementById("backtest-output");
+
+  if (STATIC_SNAPSHOT) {
+    const lg = document.getElementById("bt-league").value;
+    const mkt = document.getElementById("bt-market").value === "OU25" ? "OU25" : "1X2";
+    const key = `${lg}_${mkt}`;
+    const res = STATIC_SNAPSHOT.backtests?.[key];
+    if (!res) {
+      out.innerHTML = `<div class="card empty-state">雲端快照暫無 ${esc(key)} 回測結果。</div>`;
+      return;
+    }
+    renderBacktestResult(res, true);
+    return;
+  }
+
+  const btn = document.getElementById("btn-run-bt");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner"></span><span>逐場回測演算中...</span>`;
+  out.innerHTML = `<div class="card empty-state">正在執行嚴格時間序 Walk-Forward 回測...</div>`;
+
+  try {
+    const payload = {
+      league: document.getElementById("bt-league").value,
+      season_filter: document.getElementById("bt-season").value,
+      market: document.getElementById("bt-market").value,
+      min_ev: Number(document.getElementById("bt-min-ev").value) / 100.0,
+      min_odds: Number(document.getElementById("bt-min-odds").value),
+      max_odds: Number(document.getElementById("bt-max-odds").value),
+      staking: document.getElementById("bt-staking").value,
+    };
+    const res = await apiPost("/api/backtest", payload);
+    if (!res.ok) {
+      out.innerHTML = `<div class="card empty-state">${esc(res.error)}</div>`;
+      return;
+    }
+    renderBacktestResult(res, false);
+  } catch (e) {
+    out.innerHTML = `<div class="card empty-state">回測發生錯誤：${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<span>🚀 執行 Walk-Forward 回測</span>`;
+  }
+}
+
+function buildEquitySvg(curve, initialBankroll) {
+  if (!curve || curve.length < 2) {
+    return `<div class="empty-state">符合條件嘅下注場次少於 2 場，無法繪製資金曲線。</div>`;
+  }
+  const W = 900, H = 250, padL = 54, padR = 20, padT = 18, padB = 30;
+  const vals = [initialBankroll, ...curve.map((c) => c.bankroll)];
+  const minV = Math.min(...vals) * 0.985;
+  const maxV = Math.max(...vals) * 1.015;
+  const range = Math.max(1e-3, maxV - minV);
+
+  const pts = [{ bet_no: 0, date: "Start", bankroll: initialBankroll }, ...curve];
+  const xOf = (i) => padL + (i / (pts.length - 1)) * (W - padL - padR);
+  const yOf = (v) => padT + (1 - (v - minV) / range) * (H - padT - padB);
+
+  const polyPoints = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.bankroll).toFixed(1)}`).join(" ");
+  const lastVal = pts[pts.length - 1].bankroll;
+  const lineColor = lastVal >= initialBankroll ? "#10b981" : "#f43f5e";
+  const baseY = yOf(initialBankroll);
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+    const v = minV + t * range;
+    const y = yOf(v);
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1e2d4a" stroke-dasharray="3,3" />
+      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" fill="#93a7c8" font-size="11" text-anchor="end">${v.toFixed(1)}</text>`;
+  }).join("");
+
+  const areaPath =
+    `M ${xOf(0).toFixed(1)},${yOf(pts[0].bankroll).toFixed(1)} ` +
+    pts.map((p, i) => `L ${xOf(i).toFixed(1)},${yOf(p.bankroll).toFixed(1)}`).join(" ") +
+    ` L ${xOf(pts.length - 1).toFixed(1)},${(H - padB).toFixed(1)} L ${xOf(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">
+      <defs>
+        <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${lineColor}" stop-opacity="0.32" />
+          <stop offset="100%" stop-color="${lineColor}" stop-opacity="0.01" />
+        </linearGradient>
+      </defs>
+      ${yTicks}
+      <line x1="${padL}" y1="${baseY.toFixed(1)}" x2="${W - padR}" y2="${baseY.toFixed(1)}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,4" />
+      <path d="${areaPath}" fill="url(#eqGrad)" />
+      <polyline fill="none" stroke="${lineColor}" stroke-width="2.4" points="${polyPoints}" />
+      <text x="${padL}" y="${H - 8}" fill="#93a7c8" font-size="11">${esc(pts[1]?.date || "")}</text>
+      <text x="${W - padR}" y="${H - 8}" fill="#93a7c8" font-size="11" text-anchor="end">${esc(pts[pts.length - 1]?.date || "")}（第 ${pts[pts.length - 1].bet_no} 注）</text>
+    </svg>`;
+}
+
+function renderBacktestResult(res, isStaticPreset) {
+  const s = res.summary;
+  const roiCls = s.roi_pct >= 0 ? "text-pos" : "text-neg";
+  const profCls = s.net_profit >= 0 ? "text-pos" : "text-neg";
+
+  const staticNote = isStaticPreset
+    ? `<div class="value-banner neutral" style="margin-bottom:14px;">
+         <span>☁️ <b>手機雲端版</b>顯示各聯賽標準 Walk-Forward 預跑回測（EV ≥ 4%、賠率 1.45–4.20、固定 1u 注碼）。</span>
+         <span>自訂進階參數可於電腦本機版執行。</span>
+       </div>`
+    : "";
+
+  const betRows = (res.recent_bets || [])
+    .map(
+      (b) => `
+      <tr>
+        <td class="text-muted">${esc(b.date)}</td>
+        <td>${esc(b.home)} vs ${esc(b.away)}</td>
+        <td><b>${esc(b.score)}</b></td>
+        <td><span class="league-badge">${esc(b.market)} ${esc(b.selection)}</span></td>
+        <td>${pct(b.model_prob)}</td>
+        <td>${b.odds.toFixed(2)}</td>
+        <td class="text-gold">${signedPct(b.ev)}</td>
+        <td>${b.stake.toFixed(2)}u</td>
+        <td>${b.won ? `<span class="text-pos">贏</span>` : `<span class="text-neg">輸</span>`}</td>
+        <td class="${b.profit >= 0 ? "text-pos" : "text-neg"}">${b.profit >= 0 ? "+" : ""}${b.profit.toFixed(2)}u</td>
+        <td>${b.bankroll.toFixed(2)}u</td>
+      </tr>`
+    )
+    .join("");
+
+  document.getElementById("backtest-output").innerHTML = `
+    ${staticNote}
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">回測 ROI</div>
+        <div class="kpi-value ${roiCls}">${s.roi_pct >= 0 ? "+" : ""}${s.roi_pct.toFixed(2)}%</div>
+        <div class="kpi-sub">總投注額 ${s.total_staked.toFixed(1)}u</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">淨盈虧 / 期末資金</div>
+        <div class="kpi-value ${profCls}">${s.net_profit >= 0 ? "+" : ""}${s.net_profit.toFixed(2)}u</div>
+        <div class="kpi-sub">起始 100u → 期末 ${s.final_bankroll.toFixed(2)}u</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">勝率 / 下注場次</div>
+        <div class="kpi-value">${s.win_rate_pct.toFixed(1)}%</div>
+        <div class="kpi-sub">${s.wins} 勝 ${s.losses} 負（共 ${s.total_bets} 注，均賠 ${s.avg_odds.toFixed(2)}）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">最大回撤 (Max Drawdown)</div>
+        <div class="kpi-value text-neg">-${s.max_drawdown_pct.toFixed(2)}%</div>
+        <div class="kpi-sub">已評估樣本 ${s.evaluated_matches} 場</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">📈 資金曲線 (Equity Curve — 虛線為 100u 起始本金)</div>
+        <div class="chart-box">${buildEquitySvg(res.equity_curve, s.initial_bankroll)}</div>
+      </div>
+      <div class="card">
+        <div class="card-title">🎯 模型機率校準度 vs 莊家基準 (越低越準)</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>指標</th><th>本系統混合模型</th><th>莊家去水基準</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>Brier Score</b>（越低越好）</td>
+                <td><b>${s.model_brier ?? "-"}</b></td>
+                <td>${s.book_brier ?? "-"}</td>
+              </tr>
+              <tr>
+                <td><b>Log-Loss</b>（越低越好）</td>
+                <td><b>${s.model_logloss ?? "-"}</b></td>
+                <td>${s.book_logloss ?? "-"}</td>
+              </tr>
+              <tr>
+                <td><b>最高機率命中率</b></td>
+                <td><b>${s.model_acc_pct !== null ? s.model_acc_pct + "%" : "-"}</b></td>
+                <td>${s.book_acc_pct !== null ? s.book_acc_pct + "%" : "-"}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="text-muted" style="font-size:12px; margin-top:12px;">
+          嚴格 Walk-Forward 機制：每場預測只用歷史過去數據與真實莊家賠率結算，絕無未來數據洩漏。
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🧾 歷史模擬下注紀錄（最近 ${res.recent_bets.length} 筆）</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>日期</th><th>對賽</th><th>賽果</th><th>盤口</th><th>模型勝率</th>
+              <th>賠率</th><th>EV</th><th>注碼</th><th>結果</th><th>盈虧</th><th>結餘</th>
+            </tr>
+          </thead>
+          <tbody>${betRows || `<tr><td colspan="11" class="empty-state">暫無符合條件之紀錄</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------------- Boot ---------------- */
+window.addEventListener("DOMContentLoaded", async () => {
+  await loadStatus();
+  await loadFixtures();
+});

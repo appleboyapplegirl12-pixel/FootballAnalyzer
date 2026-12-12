@@ -1,0 +1,255 @@
+"""Build a self-contained static mobile Web Dashboard for GitHub Pages."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from backtester import run_walkforward_backtest
+from config import LEAGUES, STATIC_DIR
+from data_fetcher import load_fixtures, load_league_matches, load_meta, refresh_all_data
+from models import LeagueAnalyzer
+
+HKT = timezone(timedelta(hours=8))
+
+PWA_MANIFEST = {
+    "name": "Football Quant Analyzer",
+    "short_name": "FootballQuant",
+    "description": "足球自動分析與回測系統 — Elo + Dixon-Coles Poisson + ML + 規則評分",
+    "start_url": "./",
+    "display": "standalone",
+    "background_color": "#0b1120",
+    "theme_color": "#0b1120",
+    "icons": [
+        {
+            "src": "icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any maskable",
+        }
+    ],
+}
+
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#g)"/>
+  <circle cx="64" cy="64" r="36" fill="none" stroke="#04131c" stroke-width="7"/>
+  <polygon points="64,42 82,55 75,77 53,77 46,55" fill="#04131c"/>
+</svg>
+"""
+
+
+def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
+    """Compute complete static snapshot JSON for serverless mobile browsing."""
+    now_hkt = datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT")
+    meta = load_meta()
+    analyzers: dict[str, LeagueAnalyzer] = {}
+
+    leagues_status: list[dict[str, Any]] = []
+    rankings_by_league: dict[str, list[dict[str, Any]]] = {}
+    sim_models: dict[str, dict[str, Any]] = {}
+    backtests: dict[str, dict[str, Any]] = {}
+
+    for code, info in LEAGUES.items():
+        df = load_league_matches(code)
+        if df.empty:
+            leagues_status.append({**info, "matches": 0, "seasons": [], "latest_match_date": None, "ready": False})
+            continue
+
+        analyzer = LeagueAnalyzer(code, df)
+        analyzers[code] = analyzer
+
+        seasons = sorted(df["Season"].astype(str).unique().tolist(), reverse=True)
+        latest_dt = df["Date"].max().strftime("%Y-%m-%d")
+        leagues_status.append(
+            {
+                **info,
+                "matches": int(len(df)),
+                "seasons": seasons,
+                "latest_match_date": latest_dt,
+                "ready": True,
+            }
+        )
+        rankings = analyzer.get_team_rankings()
+        rankings_by_league[code] = rankings
+
+        # Export compact model params so the phone browser can simulate ANY matchup & custom odds offline
+        active_teams = [r["team"] for r in rankings]
+        team_details: dict[str, Any] = {}
+        for t in active_teams:
+            ts = analyzer.tracker.get_team_summary(t)
+            team_details[t] = {
+                "elo": round(analyzer.elo.get(t), 1),
+                "att": round(analyzer.poisson.attack.get(t, 1.0), 4),
+                "def": round(analyzer.poisson.defense.get(t, 1.0), 4),
+                "form5": ts["form5"],
+                "recent5_matches": ts["recent5_matches"],
+                "ppg5": ts["ppg5"],
+                "gf5": ts["gf5"],
+                "ga5": ts["ga5"],
+                "sot_ratio5": ts["sot_ratio5"],
+                "home_ppg": ts["home_ppg"],
+                "away_ppg": ts["away_ppg"],
+            }
+
+        # Compact H2H map for active teams
+        h2h_map: dict[str, list[dict[str, Any]]] = {}
+        active_set = set(active_teams)
+        for pair, recs in analyzer.tracker.h2h.items():
+            if pair[0] in active_set and pair[1] in active_set:
+                h2h_map[f"{pair[0]}|||{pair[1]}"] = list(reversed(recs[-5:]))
+
+        sim_models[code] = {
+            "avg_home_goals": round(analyzer.poisson.avg_home_goals, 4),
+            "avg_away_goals": round(analyzer.poisson.avg_away_goals, 4),
+            "rho": analyzer.poisson.rho,
+            "elo_home_adv": analyzer.elo.home_adv,
+            "teams": team_details,
+            "h2h": h2h_map,
+        }
+
+        if include_backtests:
+            for mkt in ("1X2", "OU25"):
+                bt = run_walkforward_backtest(
+                    df=df,
+                    market=mkt,
+                    min_ev=0.04,
+                    min_odds=1.45,
+                    max_odds=4.20,
+                    staking="flat",
+                )
+                if bt.get("ok"):
+                    # Keep recent 60 bets to keep JSON compact for mobile loading
+                    bt["recent_bets"] = bt.get("recent_bets", [])[:60]
+                    bt["league"] = code
+                    bt["league_zh"] = info["name_zh"]
+                    backtests[f"{code}_{mkt}"] = bt
+
+    # Enrich upcoming fixtures
+    raw_fixtures = load_fixtures()
+    enriched_fixtures: list[dict[str, Any]] = []
+    for fx in raw_fixtures:
+        lg = fx.get("league", "")
+        analyzer = analyzers.get(lg)
+        if analyzer is None:
+            continue
+        an = analyzer.analyze_match(
+            home=fx["home_team"],
+            away=fx["away_team"],
+            odds_h=fx.get("odds_h"),
+            odds_d=fx.get("odds_d"),
+            odds_a=fx.get("odds_a"),
+            odds_o25=fx.get("odds_o25"),
+            odds_u25=fx.get("odds_u25"),
+            match_date=fx.get("date"),
+        )
+        enriched_fixtures.append(
+            {
+                "league": lg,
+                "league_zh": LEAGUES.get(lg, {}).get("name_zh", lg),
+                "date": fx.get("date", ""),
+                "time": fx.get("time", ""),
+                "source": fx.get("source", ""),
+                "odds": {
+                    "H": fx.get("odds_h"),
+                    "D": fx.get("odds_d"),
+                    "A": fx.get("odds_a"),
+                    "O25": fx.get("odds_o25"),
+                    "U25": fx.get("odds_u25"),
+                },
+                "analysis": an,
+            }
+        )
+
+    enriched_fixtures.sort(
+        key=lambda x: (
+            1 if x["analysis"]["best_value_bet"] is not None else 0,
+            x["analysis"]["best_value_bet"]["ev"]
+            if x["analysis"]["best_value_bet"] is not None
+            else -1.0,
+            x["analysis"]["rules"]["signal_score"],
+        ),
+        reverse=True,
+    )
+
+    return {
+        "mode": "static",
+        "generated_at_hkt": now_hkt,
+        "status": {
+            "ok": True,
+            "updated_at": now_hkt,
+            "fixtures_count": len(enriched_fixtures),
+            "errors": meta.get("errors", []),
+            "leagues": leagues_status,
+        },
+        "fixtures": enriched_fixtures,
+        "rankings": rankings_by_league,
+        "sim_models": sim_models,
+        "backtests": backtests,
+    }
+
+
+def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any]:
+    if refresh:
+        print("正在下載五大聯賽與英冠最新歷史戰績及賽程...")
+        refresh_all_data()
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    static_out = output_dir / "static"
+    data_out = output_dir / "data"
+    static_out.mkdir(parents=True, exist_ok=True)
+    data_out.mkdir(parents=True, exist_ok=True)
+
+    # Copy index.html to root of dist/, and styles.css / app.js into dist/static/
+    shutil.copy2(STATIC_DIR / "index.html", output_dir / "index.html")
+    shutil.copy2(STATIC_DIR / "styles.css", static_out / "styles.css")
+    shutil.copy2(STATIC_DIR / "app.js", static_out / "app.js")
+
+    # Write PWA manifest, icon, and .nojekyll (so GitHub Pages skips Jekyll processing)
+    (output_dir / "manifest.json").write_text(
+        json.dumps(PWA_MANIFEST, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (output_dir / "icon.svg").write_text(ICON_SVG, encoding="utf-8")
+    (output_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    print("正在生成手機版靜態分析與回測資料包 (snapshot.json)...")
+    snapshot = build_snapshot(include_backtests=True)
+    snap_path = data_out / "snapshot.json"
+    snap_path.write_text(
+        json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    size_kb = snap_path.stat().st_size / 1024.0
+    print(
+        f"靜態手機版網頁生成完成：{output_dir}\n"
+        f"  - snapshot.json 大小：{size_kb:.1f} KB\n"
+        f"  - 賽程場數：{len(snapshot['fixtures'])}\n"
+        f"  - 預跑回測組數：{len(snapshot['backtests'])}"
+    )
+    return snapshot
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build static mobile site for GitHub Pages")
+    parser.add_argument("--refresh", action="store_true", help="Fetch latest data before building")
+    parser.add_argument("--output", default=str(BASE_DIR / "dist"), help="Output directory (default: dist)")
+    args = parser.parse_args()
+    export_static_site(Path(args.output), refresh=args.refresh)
+
+
+if __name__ == "__main__":
+    main()

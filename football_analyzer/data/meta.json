@@ -1,0 +1,67 @@
+{
+  "updated_at": "2026-12-12 23:17:12",
+  "leagues": {
+    "E0": {
+      "matches": 900,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-06",
+      "teams_count": 25
+    },
+    "SP1": {
+      "matches": 912,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-07",
+      "teams_count": 26
+    },
+    "I1": {
+      "matches": 900,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-07",
+      "teams_count": 24
+    },
+    "D1": {
+      "matches": 720,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-06",
+      "teams_count": 23
+    },
+    "F1": {
+      "matches": 729,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-06",
+      "teams_count": 23
+    },
+    "E1": {
+      "matches": 1344,
+      "seasons": [
+        "2627",
+        "2526",
+        "2425"
+      ],
+      "latest_match_date": "2026-12-09",
+      "teams_count": 34
+    }
+  },
+  "fixtures_count": 60,
+  "errors": []
+}

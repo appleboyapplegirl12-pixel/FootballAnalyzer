@@ -1,0 +1,17 @@
+{
+  "name": "Football Quant Analyzer",
+  "short_name": "FootballQuant",
+  "description": "足球自動分析與回測系統 — Elo + Dixon-Coles Poisson + ML + 規則評分",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

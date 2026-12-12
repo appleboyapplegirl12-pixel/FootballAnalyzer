@@ -1,0 +1,946 @@
+"""Hybrid football prediction models: Elo + Dixon-Coles Poisson + ML + Rule Engine."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from config import DEFAULT_MODEL_WEIGHTS, DEFAULT_SETTINGS
+
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(val)))
+
+
+def _poisson_pmf(k: int, lam: float) -> float:
+    lam = max(0.05, float(lam))
+    return math.exp(-lam) * (lam ** k) / math.factorial(k)
+
+
+def _dixon_coles_tau(x: int, y: int, lam: float, mu: float, rho: float) -> float:
+    if x == 0 and y == 0:
+        return max(0.01, 1.0 - lam * mu * rho)
+    if x == 0 and y == 1:
+        return max(0.01, 1.0 + lam * rho)
+    if x == 1 and y == 0:
+        return max(0.01, 1.0 + mu * rho)
+    if x == 1 and y == 1:
+        return max(0.01, 1.0 - rho)
+    return 1.0
+
+
+def devig_odds(odds_list: list[float | None]) -> list[float | None]:
+    """Convert raw bookmaker odds to fair (de-vigged) implied probabilities."""
+    valid = [o for o in odds_list if o is not None and o > 1.0]
+    if len(valid) != len(odds_list):
+        return [None for _ in odds_list]
+    inv = [1.0 / o for o in valid]
+    total = sum(inv)
+    if total <= 0:
+        return [None for _ in odds_list]
+    return [p / total for p in inv]
+
+
+def calc_kelly(prob: float, odds: float, fraction: float = 0.25, max_pct: float = 0.05) -> float:
+    """Fractional Kelly criterion stake as fraction of bankroll."""
+    if odds <= 1.0 or prob <= 0.0:
+        return 0.0
+    b = odds - 1.0
+    q = 1.0 - prob
+    full_kelly = (b * prob - q) / b
+    if full_kelly <= 0:
+        return 0.0
+    return min(max_pct, full_kelly * fraction)
+
+
+# ---------------------------------------------------------------------------
+# 1. Dynamic Elo Rating System
+# ---------------------------------------------------------------------------
+class EloRatingSystem:
+    def __init__(
+        self,
+        k_factor: float = DEFAULT_SETTINGS["elo_k"],
+        home_adv: float = DEFAULT_SETTINGS["elo_home_adv"],
+        initial_rating: float = 1500.0,
+        promoted_rating: float = 1425.0,
+        season_regression: float = 0.22,
+    ):
+        self.k_factor = k_factor
+        self.home_adv = home_adv
+        self.initial_rating = initial_rating
+        self.promoted_rating = promoted_rating
+        self.season_regression = season_regression
+        self.ratings: dict[str, float] = {}
+        self.history: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self._last_season: str | None = None
+        self._season_transitions: int = 0
+
+    def get(self, team: str) -> float:
+        if team in self.ratings:
+            return self.ratings[team]
+        return self.promoted_rating if self._season_transitions > 0 else self.initial_rating
+
+    def maybe_regress_season(self, season: str | None) -> None:
+        if not season or self._last_season is None or season == self._last_season:
+            self._last_season = season
+            return
+        self._season_transitions += 1
+        # Mean-revert ratings slightly at season boundary
+        for t in list(self.ratings.keys()):
+            self.ratings[t] = (
+                self.ratings[t] * (1.0 - self.season_regression)
+                + self.initial_rating * self.season_regression
+            )
+        self._last_season = season
+
+    def predict_1x2(self, home: str, away: str) -> dict[str, float]:
+        r_h = self.get(home) + self.home_adv
+        r_a = self.get(away)
+        diff = r_h - r_a
+
+        # Standard Elo win expectancy
+        e_h = 1.0 / (1.0 + 10.0 ** (-diff / 400.0))
+
+        # Calibrated football draw probability curve (~28% at equal strength, decays with gap)
+        p_d = 0.285 * math.exp(-((diff / 280.0) ** 2))
+        p_d = _clamp(p_d, 0.08, 0.34)
+        rem = 1.0 - p_d
+        p_h = rem * e_h
+        p_a = rem * (1.0 - e_h)
+        s = p_h + p_d + p_a
+        return {"H": p_h / s, "D": p_d / s, "A": p_a / s}
+
+    def update(
+        self,
+        home: str,
+        away: str,
+        fthg: int,
+        ftag: int,
+        date_str: str = "",
+        season: str | None = None,
+    ) -> tuple[float, float]:
+        self.maybe_regress_season(season)
+        r_h = self.get(home)
+        r_a = self.get(away)
+
+        diff = (r_h + self.home_adv) - r_a
+        e_h = 1.0 / (1.0 + 10.0 ** (-diff / 400.0))
+        e_a = 1.0 - e_h
+
+        if fthg > ftag:
+            s_h, s_a = 1.0, 0.0
+        elif fthg < ftag:
+            s_h, s_a = 0.0, 1.0
+        else:
+            s_h, s_a = 0.5, 0.5
+
+        gd = abs(int(fthg) - int(ftag))
+        gd_mult = 1.0 if gd <= 1 else (1.5 if gd == 2 else (11.0 + gd) / 8.0)
+        k = self.k_factor * gd_mult
+
+        new_h = r_h + k * (s_h - e_h)
+        new_a = r_a + k * (s_a - e_a)
+        self.ratings[home] = new_h
+        self.ratings[away] = new_a
+
+        if date_str:
+            self.history[home].append({"date": date_str, "elo": round(new_h, 1)})
+            self.history[away].append({"date": date_str, "elo": round(new_a, 1)})
+        return r_h, r_a
+
+    def fit(self, df: pd.DataFrame) -> "EloRatingSystem":
+        self.ratings.clear()
+        self.history.clear()
+        self._last_season = None
+        self._season_transitions = 0
+        for row in df.itertuples(index=False):
+            dt_str = row.Date.strftime("%Y-%m-%d") if pd.notna(row.Date) else ""
+            self.update(
+                row.HomeTeam,
+                row.AwayTeam,
+                int(row.FTHG),
+                int(row.FTAG),
+                date_str=dt_str,
+                season=str(getattr(row, "Season", "")),
+            )
+        return self
+
+
+# ---------------------------------------------------------------------------
+# 2. Time-Decayed Dixon-Coles Poisson Goal Model
+# ---------------------------------------------------------------------------
+class DixonColesPoisson:
+    def __init__(
+        self,
+        decay_rate: float = DEFAULT_SETTINGS["poisson_decay"],
+        rho: float = DEFAULT_SETTINGS["dixon_coles_rho"],
+        reg_strength: float = 3.0,
+        max_goals: int = 6,
+    ):
+        self.decay_rate = decay_rate
+        self.rho = rho
+        self.reg_strength = reg_strength
+        self.max_goals = max_goals
+        self.avg_home_goals: float = 1.50
+        self.avg_away_goals: float = 1.18
+        self.attack: dict[str, float] = {}
+        self.defense: dict[str, float] = {}
+        self.home_attack: dict[str, float] = {}
+        self.away_attack: dict[str, float] = {}
+
+    def fit(self, df: pd.DataFrame, ref_date: pd.Timestamp | None = None) -> "DixonColesPoisson":
+        if df.empty or len(df) < 15:
+            return self
+
+        ref = ref_date or df["Date"].max()
+        days_ago = np.maximum(0.0, (ref - df["Date"]).dt.days.to_numpy(dtype=float))
+        weights = np.exp(-self.decay_rate * days_ago)
+        w_sum = float(weights.sum())
+        if w_sum <= 0:
+            weights = np.ones(len(df), dtype=float)
+            w_sum = float(len(df))
+
+        hg = df["FTHG"].to_numpy(dtype=float)
+        ag = df["FTAG"].to_numpy(dtype=float)
+        self.avg_home_goals = _clamp(float(np.sum(weights * hg) / w_sum), 0.9, 2.5)
+        self.avg_away_goals = _clamp(float(np.sum(weights * ag) / w_sum), 0.7, 2.2)
+
+        teams = sorted(set(df["HomeTeam"].unique()) | set(df["AwayTeam"].unique()))
+        t2i = {t: i for i, t in enumerate(teams)}
+        n = len(teams)
+        h_idx = df["HomeTeam"].map(t2i).to_numpy(dtype=int)
+        a_idx = df["AwayTeam"].map(t2i).to_numpy(dtype=int)
+
+        att = np.ones(n, dtype=float)
+        defn = np.ones(n, dtype=float)
+
+        # Iterative MLE multiplicative updates with Empirical Bayes shrinkage toward 1.0
+        reg = self.reg_strength
+        for _ in range(30):
+            # Update attack strengths
+            num_att = np.full(n, reg, dtype=float)
+            den_att = np.full(n, reg, dtype=float)
+            np.add.at(num_att, h_idx, weights * hg)
+            np.add.at(den_att, h_idx, weights * self.avg_home_goals * defn[a_idx])
+            np.add.at(num_att, a_idx, weights * ag)
+            np.add.at(den_att, a_idx, weights * self.avg_away_goals * defn[h_idx])
+            att_new = np.clip(num_att / np.maximum(den_att, 1e-6), 0.45, 2.35)
+            att_new /= np.mean(att_new)
+
+            # Update defense strengths (higher = concedes more)
+            num_def = np.full(n, reg, dtype=float)
+            den_def = np.full(n, reg, dtype=float)
+            np.add.at(num_def, h_idx, weights * ag)
+            np.add.at(den_def, h_idx, weights * self.avg_away_goals * att_new[a_idx])
+            np.add.at(num_def, a_idx, weights * hg)
+            np.add.at(den_def, a_idx, weights * self.avg_home_goals * att_new[h_idx])
+            def_new = np.clip(num_def / np.maximum(den_def, 1e-6), 0.45, 2.35)
+            def_new /= np.mean(def_new)
+
+            if np.max(np.abs(att_new - att)) < 1e-4 and np.max(np.abs(def_new - defn)) < 1e-4:
+                att, defn = att_new, def_new
+                break
+            att, defn = att_new, def_new
+
+        self.attack = {t: float(att[i]) for i, t in enumerate(teams)}
+        self.defense = {t: float(defn[i]) for i, t in enumerate(teams)}
+        return self
+
+    def predict(self, home: str, away: str) -> dict[str, Any]:
+        att_h = self.attack.get(home, 1.0)
+        def_h = self.defense.get(home, 1.0)
+        att_a = self.attack.get(away, 1.0)
+        def_a = self.defense.get(away, 1.0)
+
+        lam_h = _clamp(self.avg_home_goals * att_h * def_a, 0.25, 4.2)
+        lam_a = _clamp(self.avg_away_goals * att_a * def_h, 0.20, 3.8)
+
+        mg = self.max_goals
+        matrix = np.zeros((mg + 1, mg + 1), dtype=float)
+        for i in range(mg + 1):
+            p_i = _poisson_pmf(i, lam_h)
+            for j in range(mg + 1):
+                p_j = _poisson_pmf(j, lam_a)
+                tau = _dixon_coles_tau(i, j, lam_h, lam_a, self.rho)
+                matrix[i, j] = p_i * p_j * tau
+
+        total = float(matrix.sum())
+        if total > 0:
+            matrix /= total
+
+        p_h = float(np.tril(matrix, k=-1).sum())
+        p_d = float(np.trace(matrix))
+        p_a = float(np.triu(matrix, k=1).sum())
+
+        p_u25 = 0.0
+        p_u15 = 0.0
+        p_u35 = 0.0
+        p_btts = 0.0
+        scores = []
+        for i in range(mg + 1):
+            for j in range(mg + 1):
+                p = float(matrix[i, j])
+                if i + j <= 1:
+                    p_u15 += p
+                if i + j <= 2:
+                    p_u25 += p
+                if i + j <= 3:
+                    p_u35 += p
+                if i >= 1 and j >= 1:
+                    p_btts += p
+                scores.append({"score": f"{i}-{j}", "home": i, "away": j, "prob": round(p, 4)})
+
+        scores.sort(key=lambda x: x["prob"], reverse=True)
+        heatmap = [[round(float(matrix[i, j]), 4) for j in range(6)] for i in range(6)]
+
+        return {
+            "probs": {"H": p_h, "D": p_d, "A": p_a},
+            "xg_home": round(lam_h, 2),
+            "xg_away": round(lam_a, 2),
+            "over_15": round(1.0 - p_u15, 4),
+            "over_25": round(1.0 - p_u25, 4),
+            "under_25": round(p_u25, 4),
+            "over_35": round(1.0 - p_u35, 4),
+            "btts_yes": round(p_btts, 4),
+            "btts_no": round(1.0 - p_btts, 4),
+            "top_scores": scores[:6],
+            "score_matrix": heatmap,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 3. Causal Rolling Feature Tracker + Regularized Softmax ML Model
+# ---------------------------------------------------------------------------
+FEATURE_NAMES = [
+    "elo_diff",
+    "form5_ppg_diff",
+    "venue_ppg_diff",
+    "gd5_diff",
+    "gf5_diff",
+    "ga5_diff",
+    "sot_ratio_diff",
+    "rest_days_diff",
+]
+
+FEATURE_LABELS_ZH = {
+    "elo_diff": "Elo 戰力差",
+    "form5_ppg_diff": "近5場搶分差",
+    "venue_ppg_diff": "主客場績效差",
+    "gd5_diff": "近5場淨勝球差",
+    "gf5_diff": "近5場火力差",
+    "ga5_diff": "近5場失球差",
+    "sot_ratio_diff": "射正壓制力差",
+    "rest_days_diff": "體能休息天數差",
+}
+
+
+class TeamStateTracker:
+    """Maintains strictly causal pre-match rolling match history per team."""
+
+    def __init__(self):
+        self.all_matches: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self.home_matches: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self.away_matches: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self.h2h: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        self.last_date: dict[str, pd.Timestamp] = {}
+
+    @staticmethod
+    def _rolling_stats(records: list[dict[str, Any]], window: int = 5) -> dict[str, float]:
+        recent = records[-window:]
+        if not recent:
+            return {
+                "n": 0,
+                "ppg": 1.35,
+                "gf": 1.35,
+                "ga": 1.35,
+                "gd": 0.0,
+                "sot_ratio": 0.50,
+                "o25_rate": 0.50,
+                "btts_rate": 0.50,
+                "win_rate": 0.35,
+            }
+        n = len(recent)
+        pts = sum(r["pts"] for r in recent)
+        gf = sum(r["gf"] for r in recent)
+        ga = sum(r["ga"] for r in recent)
+        sot_for = sum(r["sot_for"] for r in recent if r["sot_for"] is not None)
+        sot_ag = sum(r["sot_ag"] for r in recent if r["sot_ag"] is not None)
+        sot_tot = sot_for + sot_ag
+        sot_ratio = (sot_for / sot_tot) if sot_tot > 0 else 0.50
+        o25 = sum(1 for r in recent if (r["gf"] + r["ga"]) >= 3)
+        btts = sum(1 for r in recent if r["gf"] >= 1 and r["ga"] >= 1)
+        wins = sum(1 for r in recent if r["res"] == "W")
+        return {
+            "n": n,
+            "ppg": pts / n,
+            "gf": gf / n,
+            "ga": ga / n,
+            "gd": (gf - ga) / n,
+            "sot_ratio": sot_ratio,
+            "o25_rate": o25 / n,
+            "btts_rate": btts / n,
+            "win_rate": wins / n,
+        }
+
+    def extract_features(
+        self,
+        home: str,
+        away: str,
+        elo_home: float,
+        elo_away: float,
+        match_date: pd.Timestamp | None = None,
+    ) -> np.ndarray:
+        h5 = self._rolling_stats(self.all_matches[home], 5)
+        a5 = self._rolling_stats(self.all_matches[away], 5)
+        hv = self._rolling_stats(self.home_matches[home], 6)
+        av = self._rolling_stats(self.away_matches[away], 6)
+
+        rest_diff = 0.0
+        if match_date is not None:
+            h_last = self.last_date.get(home)
+            a_last = self.last_date.get(away)
+            h_rest = min(14.0, float((match_date - h_last).days)) if h_last is not None else 7.0
+            a_rest = min(14.0, float((match_date - a_last).days)) if a_last is not None else 7.0
+            rest_diff = (h_rest - a_rest) / 7.0
+
+        return np.array(
+            [
+                (elo_home - elo_away) / 100.0,
+                h5["ppg"] - a5["ppg"],
+                hv["ppg"] - av["ppg"],
+                h5["gd"] - a5["gd"],
+                h5["gf"] - a5["gf"],
+                a5["ga"] - h5["ga"],  # positive favors home (away concedes more)
+                (h5["sot_ratio"] - a5["sot_ratio"]) * 4.0,
+                rest_diff,
+            ],
+            dtype=float,
+        )
+
+    def record_match(self, row: Any) -> None:
+        home = row.HomeTeam
+        away = row.AwayTeam
+        hg = int(row.FTHG)
+        ag = int(row.FTAG)
+        dt = row.Date
+        dt_str = dt.strftime("%Y-%m-%d") if pd.notna(dt) else ""
+
+        hst = getattr(row, "HST", np.nan)
+        ast = getattr(row, "AST", np.nan)
+        hst_v = float(hst) if pd.notna(hst) else None
+        ast_v = float(ast) if pd.notna(ast) else None
+
+        if hg > ag:
+            h_pts, a_pts, h_res, a_res = 3, 0, "W", "L"
+        elif hg < ag:
+            h_pts, a_pts, h_res, a_res = 0, 3, "L", "W"
+        else:
+            h_pts, a_pts, h_res, a_res = 1, 1, "D", "D"
+
+        h_rec = {
+            "date": dt_str,
+            "opponent": away,
+            "venue": "H",
+            "gf": hg,
+            "ga": ag,
+            "pts": h_pts,
+            "res": h_res,
+            "sot_for": hst_v,
+            "sot_ag": ast_v,
+        }
+        a_rec = {
+            "date": dt_str,
+            "opponent": home,
+            "venue": "A",
+            "gf": ag,
+            "ga": hg,
+            "pts": a_pts,
+            "res": a_res,
+            "sot_for": ast_v,
+            "sot_ag": hst_v,
+        }
+        self.all_matches[home].append(h_rec)
+        self.all_matches[away].append(a_rec)
+        self.home_matches[home].append(h_rec)
+        self.away_matches[away].append(a_rec)
+
+        pair = tuple(sorted([home, away]))
+        self.h2h[pair].append(
+            {
+                "date": dt_str,
+                "home": home,
+                "away": away,
+                "hg": hg,
+                "ag": ag,
+                "ftr": "H" if hg > ag else ("A" if hg < ag else "D"),
+            }
+        )
+        if pd.notna(dt):
+            self.last_date[home] = dt
+            self.last_date[away] = dt
+
+    def get_team_summary(self, team: str) -> dict[str, Any]:
+        s5 = self._rolling_stats(self.all_matches[team], 5)
+        s10 = self._rolling_stats(self.all_matches[team], 10)
+        sh = self._rolling_stats(self.home_matches[team], 8)
+        sa = self._rolling_stats(self.away_matches[team], 8)
+        recent5 = self.all_matches[team][-5:]
+        return {
+            "matches_played": len(self.all_matches[team]),
+            "form5": [r["res"] for r in recent5],
+            "recent5_matches": list(reversed(recent5)),
+            "ppg5": round(s5["ppg"], 2),
+            "gf5": round(s5["gf"], 2),
+            "ga5": round(s5["ga"], 2),
+            "gd5": round(s5["gd"], 2),
+            "sot_ratio5": round(s5["sot_ratio"], 3),
+            "home_ppg": round(sh["ppg"], 2),
+            "away_ppg": round(sa["ppg"], 2),
+            "o25_rate10": round(s10["o25_rate"], 3),
+            "btts_rate10": round(s10["btts_rate"], 3),
+        }
+
+    def get_h2h_records(self, home: str, away: str, limit: int = 6) -> list[dict[str, Any]]:
+        pair = tuple(sorted([home, away]))
+        return list(reversed(self.h2h[pair][-limit:]))
+
+
+class MultinomialLogReg:
+    """L2-regularized 3-class softmax regression (classes: 0=H, 1=D, 2=A) in pure numpy."""
+
+    def __init__(self, l2_reg: float = 0.25, lr: float = 0.08, epochs: int = 350):
+        self.l2_reg = l2_reg
+        self.lr = lr
+        self.epochs = epochs
+        self.mean: np.ndarray | None = None
+        self.std: np.ndarray | None = None
+        self.W: np.ndarray | None = None
+        self.b: np.ndarray | None = None
+        self.is_fitted: bool = False
+
+    @staticmethod
+    def _softmax(logits: np.ndarray) -> np.ndarray:
+        shifted = logits - np.max(logits, axis=-1, keepdims=True)
+        exps = np.exp(shifted)
+        return exps / np.sum(exps, axis=-1, keepdims=True)
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "MultinomialLogReg":
+        if len(X) < 40:
+            self.is_fitted = False
+            return self
+
+        self.mean = np.mean(X, axis=0)
+        self.std = np.std(X, axis=0)
+        self.std[self.std < 1e-6] = 1.0
+        Xn = (X - self.mean) / self.std
+
+        n_samples, n_features = Xn.shape
+        n_classes = 3
+        self.W = np.zeros((n_features, n_classes), dtype=float)
+        self.b = np.zeros(n_classes, dtype=float)
+
+        # Time-decay sample weights so recent matches matter slightly more
+        sample_w = np.linspace(0.65, 1.35, n_samples)
+        sample_w /= np.sum(sample_w)
+
+        Y_oh = np.zeros((n_samples, n_classes), dtype=float)
+        Y_oh[np.arange(n_samples), y] = 1.0
+
+        # Adam optimizer for fast, smooth convergence
+        mW = np.zeros_like(self.W)
+        vW = np.zeros_like(self.W)
+        mb = np.zeros_like(self.b)
+        vb = np.zeros_like(self.b)
+        beta1, beta2, eps = 0.9, 0.999, 1e-8
+
+        for t in range(1, self.epochs + 1):
+            probs = self._softmax(Xn @ self.W + self.b)
+            diff = (probs - Y_oh) * sample_w[:, None]
+            grad_W = Xn.T @ diff + (self.l2_reg / n_samples) * self.W
+            grad_b = np.sum(diff, axis=0)
+
+            mW = beta1 * mW + (1 - beta1) * grad_W
+            vW = beta2 * vW + (1 - beta2) * (grad_W ** 2)
+            mb = beta1 * mb + (1 - beta1) * grad_b
+            vb = beta2 * vb + (1 - beta2) * (grad_b ** 2)
+
+            mW_hat = mW / (1 - beta1 ** t)
+            vW_hat = vW / (1 - beta2 ** t)
+            mb_hat = mb / (1 - beta1 ** t)
+            vb_hat = vb / (1 - beta2 ** t)
+
+            self.W -= self.lr * mW_hat / (np.sqrt(vW_hat) + eps)
+            self.b -= self.lr * mb_hat / (np.sqrt(vb_hat) + eps)
+
+        self.is_fitted = True
+        return self
+
+    def predict_1x2(self, x: np.ndarray) -> dict[str, float]:
+        if not self.is_fitted or self.W is None or self.b is None:
+            return {"H": 0.44, "D": 0.27, "A": 0.29}
+        xn = (x - self.mean) / self.std
+        probs = self._softmax(xn @ self.W + self.b)
+        return {"H": float(probs[0]), "D": float(probs[1]), "A": float(probs[2])}
+
+    def explain_features(self, x: np.ndarray) -> list[dict[str, Any]]:
+        """Explain each feature's net contribution toward Home Win vs Away Win."""
+        if not self.is_fitted or self.W is None:
+            return []
+        xn = (x - self.mean) / self.std
+        # Contribution to Home-vs-Away logit margin
+        margin_w = self.W[:, 0] - self.W[:, 2]
+        contribs = xn * margin_w
+        items = []
+        for idx, name in enumerate(FEATURE_NAMES):
+            items.append(
+                {
+                    "feature": name,
+                    "label": FEATURE_LABELS_ZH.get(name, name),
+                    "impact": round(float(contribs[idx]), 3),
+                }
+            )
+        items.sort(key=lambda d: abs(d["impact"]), reverse=True)
+        return items
+
+
+# ---------------------------------------------------------------------------
+# 4. Explainable Rule-Based Scoring Engine
+# ---------------------------------------------------------------------------
+def evaluate_rules(
+    home: str,
+    away: str,
+    tracker: TeamStateTracker,
+    elo: EloRatingSystem,
+    poisson_res: dict[str, Any],
+    best_ev: float | None = None,
+) -> dict[str, Any]:
+    """Compute interpretable 0-100 rule scores and Chinese insight tags."""
+    hs = tracker.get_team_summary(home)
+    as_ = tracker.get_team_summary(away)
+    elo_h = elo.get(home)
+    elo_a = elo.get(away)
+    h2h_list = tracker.get_h2h_records(home, away, limit=6)
+
+    # Dimension scores centered at 50 (0 = strongly favors Away, 100 = strongly favors Home)
+    form_score = _clamp(50.0 + (hs["ppg5"] - as_["ppg5"]) * 18.0, 5, 95)
+    venue_score = _clamp(50.0 + (hs["home_ppg"] - as_["away_ppg"]) * 16.0, 5, 95)
+    shot_score = _clamp(50.0 + (hs["sot_ratio5"] - as_["sot_ratio5"]) * 110.0, 5, 95)
+    elo_score = _clamp(50.0 + ((elo_h + 45.0) - elo_a) * 0.14, 5, 95)
+
+    h2h_wins_h = sum(
+        1
+        for r in h2h_list
+        if (r["home"] == home and r["ftr"] == "H") or (r["away"] == home and r["ftr"] == "A")
+    )
+    h2h_wins_a = sum(
+        1
+        for r in h2h_list
+        if (r["home"] == away and r["ftr"] == "H") or (r["away"] == away and r["ftr"] == "A")
+    )
+    h2h_n = len(h2h_list)
+    h2h_score = _clamp(50.0 + ((h2h_wins_h - h2h_wins_a) / max(1, h2h_n)) * 35.0, 15, 85) if h2h_n > 0 else 50.0
+
+    # Weighted Home Advantage Rule Score (0..100)
+    home_composite = (
+        0.26 * form_score
+        + 0.24 * venue_score
+        + 0.20 * shot_score
+        + 0.22 * elo_score
+        + 0.08 * h2h_score
+    )
+    away_composite = 100.0 - home_composite
+
+    # Signal Clarity Score (0..100): how strong/clear the edge + market value is
+    edge_clarity = abs(home_composite - 50.0) * 1.4  # 0..63
+    ev_bonus = _clamp((best_ev or 0.0) * 260.0, 0.0, 35.0) if (best_ev and best_ev > 0) else 0.0
+    signal_score = int(round(_clamp(25.0 + edge_clarity + ev_bonus, 10, 99)))
+
+    tags: list[dict[str, str]] = []
+    if hs["home_ppg"] >= 2.0:
+        tags.append({"text": "主場強勢", "tone": "emerald"})
+    if as_["away_ppg"] >= 1.8:
+        tags.append({"text": "客戰硬淨", "tone": "sky"})
+    if hs["ppg5"] >= 2.2:
+        tags.append({"text": "主隊近況火熱", "tone": "emerald"})
+    elif hs["ppg5"] <= 0.8:
+        tags.append({"text": "主隊近況低迷", "tone": "rose"})
+    if as_["ppg5"] >= 2.2:
+        tags.append({"text": "客隊近況火熱", "tone": "sky"})
+    elif as_["ppg5"] <= 0.8:
+        tags.append({"text": "客隊近況低迷", "tone": "amber"})
+
+    if hs["sot_ratio5"] - as_["sot_ratio5"] >= 0.12:
+        tags.append({"text": "主隊射正壓制", "tone": "emerald"})
+    elif as_["sot_ratio5"] - hs["sot_ratio5"] >= 0.12:
+        tags.append({"text": "客隊射正壓制", "tone": "sky"})
+
+    if poisson_res["over_25"] >= 0.60:
+        tags.append({"text": "大球格局 (O2.5)", "tone": "amber"})
+    elif poisson_res["under_25"] >= 0.58:
+        tags.append({"text": "小球傾向 (U2.5)", "tone": "slate"})
+
+    if poisson_res["btts_yes"] >= 0.60:
+        tags.append({"text": "雙方易入球", "tone": "amber"})
+
+    if h2h_n >= 3 and h2h_wins_h >= h2h_wins_a + 2:
+        tags.append({"text": "主隊對賽剋星", "tone": "emerald"})
+    elif h2h_n >= 3 and h2h_wins_a >= h2h_wins_h + 2:
+        tags.append({"text": "客隊對賽佔優", "tone": "sky"})
+
+    if best_ev is not None and best_ev >= 0.05:
+        tags.append({"text": f"高價值 EV +{best_ev * 100:.1f}%", "tone": "gold"})
+    elif best_ev is not None and best_ev >= 0.02:
+        tags.append({"text": f"正期望值 +{best_ev * 100:.1f}%", "tone": "emerald"})
+
+    return {
+        "home_rule_score": round(home_composite, 1),
+        "away_rule_score": round(away_composite, 1),
+        "signal_score": signal_score,
+        "dimensions": [
+            {"name": "近5場狀態", "score": round(form_score, 1)},
+            {"name": "主客場績效", "score": round(venue_score, 1)},
+            {"name": "射正壓制力", "score": round(shot_score, 1)},
+            {"name": "Elo 戰力差", "score": round(elo_score, 1)},
+            {"name": "對賽往績", "score": round(h2h_score, 1)},
+        ],
+        "tags": tags[:6],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Full League Analyzer (Ensemble + Value Bet Calculator + Rankings)
+# ---------------------------------------------------------------------------
+class LeagueAnalyzer:
+    def __init__(self, league: str, df: pd.DataFrame, weights: dict[str, float] | None = None):
+        self.league = league
+        self.df = df.sort_values(["Date", "HomeTeam"]).reset_index(drop=True)
+        self.weights = weights or dict(DEFAULT_MODEL_WEIGHTS)
+        self.elo = EloRatingSystem()
+        self.poisson = DixonColesPoisson()
+        self.tracker = TeamStateTracker()
+        self.ml = MultinomialLogReg()
+        self.teams: list[str] = []
+        self._fit_all()
+
+    def _fit_all(self) -> None:
+        if self.df.empty:
+            return
+        self.teams = sorted(
+            set(self.df["HomeTeam"].unique()) | set(self.df["AwayTeam"].unique())
+        )
+
+        # Chronological pass to build Elo, Tracker, and causal ML training set
+        X_rows: list[np.ndarray] = []
+        y_rows: list[int] = []
+        label_map = {"H": 0, "D": 1, "A": 2}
+
+        for idx, row in enumerate(self.df.itertuples(index=False)):
+            elo_h = self.elo.get(row.HomeTeam)
+            elo_a = self.elo.get(row.AwayTeam)
+
+            # Skip earliest warmup matches per league so rolling features stabilize
+            if idx >= 30 and row.FTR in label_map:
+                feat = self.tracker.extract_features(
+                    row.HomeTeam, row.AwayTeam, elo_h, elo_a, row.Date
+                )
+                X_rows.append(feat)
+                y_rows.append(label_map[row.FTR])
+
+            dt_str = row.Date.strftime("%Y-%m-%d") if pd.notna(row.Date) else ""
+            self.elo.update(
+                row.HomeTeam,
+                row.AwayTeam,
+                int(row.FTHG),
+                int(row.FTAG),
+                date_str=dt_str,
+                season=str(getattr(row, "Season", "")),
+            )
+            self.tracker.record_match(row)
+
+        if X_rows:
+            self.ml.fit(np.vstack(X_rows), np.array(y_rows, dtype=int))
+
+        # Fit time-decayed Dixon-Coles Poisson on full historical dataset
+        self.poisson.fit(self.df)
+
+    def analyze_match(
+        self,
+        home: str,
+        away: str,
+        odds_h: float | None = None,
+        odds_d: float | None = None,
+        odds_a: float | None = None,
+        odds_o25: float | None = None,
+        odds_u25: float | None = None,
+        match_date: str | None = None,
+    ) -> dict[str, Any]:
+        dt_ts = pd.to_datetime(match_date, errors="coerce") if match_date else pd.Timestamp.now()
+        if pd.isna(dt_ts):
+            dt_ts = pd.Timestamp.now()
+
+        elo_h = self.elo.get(home)
+        elo_a = self.elo.get(away)
+
+        p_elo = self.elo.predict_1x2(home, away)
+        poisson_res = self.poisson.predict(home, away)
+        p_poi = poisson_res["probs"]
+
+        feat = self.tracker.extract_features(home, away, elo_h, elo_a, dt_ts)
+        p_ml = self.ml.predict_1x2(feat)
+        ml_explain = self.ml.explain_features(feat)
+
+        w_p = self.weights.get("poisson", 0.45)
+        w_e = self.weights.get("elo", 0.25)
+        w_m = self.weights.get("ml", 0.30) if self.ml.is_fitted else 0.0
+        w_tot = max(1e-6, w_p + w_e + w_m)
+
+        ens = {
+            k: (w_p * p_poi[k] + w_e * p_elo[k] + w_m * p_ml[k]) / w_tot
+            for k in ("H", "D", "A")
+        }
+
+        # Market / Value Bet evaluation
+        fair_1x2 = devig_odds([odds_h, odds_d, odds_a])
+        fair_ou = devig_odds([odds_o25, odds_u25])
+
+        markets: list[dict[str, Any]] = []
+        market_defs = [
+            ("1X2", "H", f"主勝 ({home})", ens["H"], odds_h, fair_1x2[0]),
+            ("1X2", "D", "和局 (Draw)", ens["D"], odds_d, fair_1x2[1]),
+            ("1X2", "A", f"客勝 ({away})", ens["A"], odds_a, fair_1x2[2]),
+            ("OU25", "O25", "大球 > 2.5", poisson_res["over_25"], odds_o25, fair_ou[0]),
+            ("OU25", "U25", "小球 < 2.5", poisson_res["under_25"], odds_u25, fair_ou[1]),
+        ]
+        for mtype, code, label, prob, odd, fair_p in market_defs:
+            ev = (prob * odd - 1.0) if (odd is not None and odd > 1.0) else None
+            edge = (prob - fair_p) if (fair_p is not None) else None
+            kelly = (
+                calc_kelly(
+                    prob,
+                    odd,
+                    fraction=DEFAULT_SETTINGS["kelly_fraction"],
+                    max_pct=DEFAULT_SETTINGS["max_stake_pct"],
+                )
+                if (odd is not None and odd > 1.0)
+                else 0.0
+            )
+            markets.append(
+                {
+                    "market": mtype,
+                    "selection": code,
+                    "label": label,
+                    "model_prob": round(prob, 4),
+                    "fair_odds": round(1.0 / max(prob, 0.01), 2),
+                    "book_odds": round(odd, 2) if odd else None,
+                    "implied_prob": round(fair_p, 4) if fair_p else None,
+                    "ev": round(ev, 4) if ev is not None else None,
+                    "edge": round(edge, 4) if edge is not None else None,
+                    "kelly_pct": round(kelly * 100.0, 2),
+                }
+            )
+
+        value_bets = [m for m in markets if m["ev"] is not None and m["ev"] > 0]
+        value_bets.sort(key=lambda x: x["ev"], reverse=True)
+        best_bet = value_bets[0] if value_bets else None
+        best_ev = best_bet["ev"] if best_bet else None
+
+        # Determine confidence grade
+        if best_ev is not None and best_ev >= 0.08:
+            grade = "S"
+        elif best_ev is not None and best_ev >= 0.04:
+            grade = "A"
+        elif best_ev is not None and best_ev >= 0.015:
+            grade = "B"
+        else:
+            grade = "C"
+
+        # Top statistical pick even when odds are absent
+        top_1x2_key = max(("H", "D", "A"), key=lambda k: ens[k])
+        top_1x2_label = {"H": f"主勝 {home}", "D": "和局", "A": f"客勝 {away}"}[top_1x2_key]
+
+        rules = evaluate_rules(home, away, self.tracker, self.elo, poisson_res, best_ev=best_ev)
+
+        return {
+            "league": self.league,
+            "home_team": home,
+            "away_team": away,
+            "elo": {
+                "home": round(elo_h, 1),
+                "away": round(elo_a, 1),
+                "diff": round(elo_h - elo_a, 1),
+            },
+            "ensemble": {k: round(v, 4) for k, v in ens.items()},
+            "submodels": {
+                "poisson": {k: round(v, 4) for k, v in p_poi.items()},
+                "elo": {k: round(v, 4) for k, v in p_elo.items()},
+                "ml": {k: round(v, 4) for k, v in p_ml.items()},
+            },
+            "goals": {
+                "xg_home": poisson_res["xg_home"],
+                "xg_away": poisson_res["xg_away"],
+                "over_15": poisson_res["over_15"],
+                "over_25": poisson_res["over_25"],
+                "under_25": poisson_res["under_25"],
+                "over_35": poisson_res["over_35"],
+                "btts_yes": poisson_res["btts_yes"],
+                "btts_no": poisson_res["btts_no"],
+                "top_scores": poisson_res["top_scores"],
+                "score_matrix": poisson_res["score_matrix"],
+            },
+            "markets": markets,
+            "best_value_bet": best_bet,
+            "top_pick": {
+                "selection": top_1x2_key,
+                "label": top_1x2_label,
+                "prob": round(ens[top_1x2_key], 4),
+            },
+            "grade": grade,
+            "rules": rules,
+            "ml_explain": ml_explain,
+            "home_stats": self.tracker.get_team_summary(home),
+            "away_stats": self.tracker.get_team_summary(away),
+            "h2h": self.tracker.get_h2h_records(home, away, limit=6),
+        }
+
+    def get_team_rankings(self) -> list[dict[str, Any]]:
+        """Return sortable league power rankings combining Elo, Poisson, and recent form."""
+        rows = []
+        # Prefer teams active in latest season
+        if not self.df.empty and "Season" in self.df.columns:
+            latest_season = self.df["Season"].iloc[-1]
+            recent_df = self.df[self.df["Season"] == latest_season]
+            active_teams = sorted(
+                set(recent_df["HomeTeam"].unique()) | set(recent_df["AwayTeam"].unique())
+            )
+        else:
+            active_teams = self.teams
+
+        for team in active_teams:
+            ts = self.tracker.get_team_summary(team)
+            rows.append(
+                {
+                    "team": team,
+                    "elo": round(self.elo.get(team), 1),
+                    "attack": round(self.poisson.attack.get(team, 1.0), 3),
+                    "defense": round(self.poisson.defense.get(team, 1.0), 3),
+                    "form5": ts["form5"],
+                    "ppg5": ts["ppg5"],
+                    "gf5": ts["gf5"],
+                    "ga5": ts["ga5"],
+                    "sot_ratio5": ts["sot_ratio5"],
+                    "home_ppg": ts["home_ppg"],
+                    "away_ppg": ts["away_ppg"],
+                    "o25_rate10": ts["o25_rate10"],
+                    "btts_rate10": ts["btts_rate10"],
+                    "matches_played": ts["matches_played"],
+                }
+            )
+        rows.sort(key=lambda r: r["elo"], reverse=True)
+        for i, r in enumerate(rows, start=1):
+            r["rank"] = i
+        return rows
