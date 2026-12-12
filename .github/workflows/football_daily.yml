@@ -1,0 +1,81 @@
+name: Football Quant Daily Analysis & Mobile Dashboard
+
+on:
+  schedule:
+    # 排程一（每日香港時間 13:17，返工午飯時間睇最新賽程）
+    - cron: "17 5 * * *"
+    # 排程二（週六及週日香港時間 19:17，歐洲聯賽晚場開波前更新）
+    - cron: "17 11 * * 6,0"
+
+  workflow_dispatch:
+    inputs:
+      send_telegram:
+        description: "是否推送簡報去 Telegram"
+        required: true
+        default: true
+        type: boolean
+      min_ev:
+        description: "Telegram 價值投注最低 EV 門檻（例如 0.04 = +4%）"
+        required: false
+        default: "0.04"
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "football-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Refresh football data & build mobile static dashboard
+        run: python football_analyzer/build_static_site.py --refresh --output football_analyzer/dist
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: football_analyzer/dist
+
+      - name: Send Telegram Daily Football Briefing
+        if: github.event_name != 'workflow_dispatch' || inputs.send_telegram == true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          MIN_EV: ${{ inputs.min_ev || '0.04' }}
+        run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
+
+  deploy-pages:
+    needs: build-and-notify
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
