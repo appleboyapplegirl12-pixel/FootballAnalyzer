@@ -2,6 +2,8 @@
 
 let APP_STATUS = null;
 let STATIC_SNAPSHOT = null; // Non-null when running in Cloud Static Mode (GitHub Pages)
+let INIT_PROMISE = null;
+let CURRENT_FIXTURES = [];
 let RANKINGS_DATA = [];
 let RANKINGS_SORT = { key: "elo", asc: false };
 let SEARCH_TIMER = null;
@@ -22,7 +24,15 @@ function esc(str) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+async function ensureReady() {
+  if (!INIT_PROMISE) {
+    INIT_PROMISE = loadStatus();
+  }
+  await INIT_PROMISE;
 }
 
 function showToast(msg, duration = 3400) {
@@ -394,6 +404,7 @@ function renderFormDots(formArr) {
 }
 
 async function loadFixtures() {
+  await ensureReady();
   const league = document.getElementById("filter-league").value;
   const minEv = Number(document.getElementById("filter-min-ev").value);
   const q = document.getElementById("filter-search").value.trim().toLowerCase();
@@ -447,13 +458,14 @@ async function loadFixtures() {
       return;
     }
 
-    container.innerHTML = list.map((item) => renderFixtureCard(item)).join("");
+    CURRENT_FIXTURES = list;
+    container.innerHTML = list.map((item, idx) => renderFixtureCard(item, idx)).join("");
   } catch (e) {
     container.innerHTML = `<div class="empty-state">載入賽程失敗：${esc(e.message)}</div>`;
   }
 }
 
-function renderFixtureCard(item) {
+function renderFixtureCard(item, idx) {
   const an = item.analysis;
   const ens = an.ensemble;
   const goals = an.goals;
@@ -487,15 +499,6 @@ function renderFixtureCard(item) {
   const tagsHtml = (an.rules.tags || [])
     .map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`)
     .join("");
-
-  const payload = encodeURIComponent(
-    JSON.stringify({
-      league: item.league,
-      home: an.home_team,
-      away: an.away_team,
-      odds: item.odds,
-    })
-  );
 
   return `
     <div class="fixture-card ${hasVal ? "has-value" : ""}">
@@ -560,28 +563,30 @@ function renderFixtureCard(item) {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
         <span class="text-muted" style="font-size:11px;">來源：${esc(item.source)}</span>
-        <button class="btn btn-sm" onclick="openInAnalyzer('${payload}')">🔬 深入分析 / 自訂賠率</button>
+        <button type="button" class="btn btn-sm" onclick="openFixtureByIdx(${idx})">🔬 深入分析 / 自訂賠率</button>
       </div>
     </div>
   `;
 }
 
-async function openInAnalyzer(encodedPayload) {
-  const p = JSON.parse(decodeURIComponent(encodedPayload));
+async function openFixtureByIdx(idx) {
+  const item = CURRENT_FIXTURES[idx];
+  if (!item) return;
+  const an = item.analysis;
   switchTab("analyzer");
-  document.getElementById("an-league").value = p.league;
-  await loadAnalyzerTeams(p.home, p.away);
-  document.getElementById("an-odd-h").value = p.odds?.H || "";
-  document.getElementById("an-odd-d").value = p.odds?.D || "";
-  document.getElementById("an-odd-a").value = p.odds?.A || "";
-  document.getElementById("an-odd-o25").value = p.odds?.O25 || "";
-  document.getElementById("an-odd-u25").value = p.odds?.U25 || "";
+  document.getElementById("an-league").value = item.league;
+  await loadAnalyzerTeams(an.home_team, an.away_team);
+  document.getElementById("an-odd-h").value = item.odds?.H || "";
+  document.getElementById("an-odd-d").value = item.odds?.D || "";
+  document.getElementById("an-odd-a").value = item.odds?.A || "";
+  document.getElementById("an-odd-o25").value = item.odds?.O25 || "";
+  document.getElementById("an-odd-u25").value = item.odds?.U25 || "";
   await runMatchAnalysis();
-  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 /* ---------------- Tab 2: Custom Matchup Analyzer ---------------- */
 async function loadAnalyzerTeams(preHome = null, preAway = null) {
+  await ensureReady();
   const league = document.getElementById("an-league").value;
   let allTeams = [];
   if (STATIC_SNAPSHOT) {
@@ -591,6 +596,9 @@ async function loadAnalyzerTeams(preHome = null, preAway = null) {
     const teams = (data.teams || []).map((t) => t.team);
     allTeams = teams.length ? teams : (data.all_teams || []);
   }
+  if (preHome && !allTeams.includes(preHome)) allTeams.unshift(preHome);
+  if (preAway && !allTeams.includes(preAway)) allTeams.push(preAway);
+
   const homeSel = document.getElementById("an-home");
   const awaySel = document.getElementById("an-away");
 
@@ -616,52 +624,69 @@ function swapTeams() {
 }
 
 async function runMatchAnalysis() {
-  const league = document.getElementById("an-league").value;
-  const home = document.getElementById("an-home").value;
-  const away = document.getElementById("an-away").value;
-  if (!home || !away || home === away) {
-    showToast("請選擇兩支唔同嘅球隊");
-    return;
-  }
-
   const out = document.getElementById("analyzer-output");
-  if (STATIC_SNAPSHOT) {
-    const an = simulateStaticMatch(
+  try {
+    await ensureReady();
+    const homeSel = document.getElementById("an-home");
+    const awaySel = document.getElementById("an-away");
+    if (homeSel.options.length === 0) {
+      await loadAnalyzerTeams();
+    }
+
+    const league = document.getElementById("an-league").value;
+    const home = homeSel.value;
+    const away = awaySel.value;
+    if (!home || !away || home === away) {
+      showToast("請選擇兩支唔同嘅球隊");
+      return;
+    }
+
+    if (STATIC_SNAPSHOT) {
+      const an = simulateStaticMatch(
+        league,
+        home,
+        away,
+        parseOptOdd(document.getElementById("an-odd-h").value),
+        parseOptOdd(document.getElementById("an-odd-d").value),
+        parseOptOdd(document.getElementById("an-odd-a").value),
+        parseOptOdd(document.getElementById("an-odd-o25").value),
+        parseOptOdd(document.getElementById("an-odd-u25").value)
+      );
+      if (!an) {
+        out.innerHTML = `<div class="card empty-state">找不到 ${esc(home)} vs ${esc(away)} 嘅模型參數（可能係非現役球隊）。</div>`;
+        out.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      renderDetailedAnalysis(an);
+      showToast(`✅ 已更新分析：${home} vs ${away}`);
+      out.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    const params = new URLSearchParams({
       league,
       home,
       away,
-      parseOptOdd(document.getElementById("an-odd-h").value),
-      parseOptOdd(document.getElementById("an-odd-d").value),
-      parseOptOdd(document.getElementById("an-odd-a").value),
-      parseOptOdd(document.getElementById("an-odd-o25").value),
-      parseOptOdd(document.getElementById("an-odd-u25").value)
-    );
-    if (!an) {
-      out.innerHTML = `<div class="card empty-state">找不到該對戰組合嘅模型參數。</div>`;
+      odds_h: document.getElementById("an-odd-h").value,
+      odds_d: document.getElementById("an-odd-d").value,
+      odds_a: document.getElementById("an-odd-a").value,
+      odds_o25: document.getElementById("an-odd-o25").value,
+      odds_u25: document.getElementById("an-odd-u25").value,
+    });
+
+    out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
+    const res = await apiGet(`/api/match_analyze?${params.toString()}`);
+    if (!res.ok) {
+      out.innerHTML = `<div class="card empty-state">${esc(res.error)}</div>`;
       return;
     }
-    renderDetailedAnalysis(an);
-    return;
+    renderDetailedAnalysis(res.analysis);
+    showToast(`✅ 已更新分析：${home} vs ${away}`);
+    out.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) {
+    out.innerHTML = `<div class="card empty-state">分析發生錯誤：${esc(e.message)}</div>`;
+    showToast(`分析出錯：${e.message}`);
   }
-
-  const params = new URLSearchParams({
-    league,
-    home,
-    away,
-    odds_h: document.getElementById("an-odd-h").value,
-    odds_d: document.getElementById("an-odd-d").value,
-    odds_a: document.getElementById("an-odd-a").value,
-    odds_o25: document.getElementById("an-odd-o25").value,
-    odds_u25: document.getElementById("an-odd-u25").value,
-  });
-
-  out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
-  const res = await apiGet(`/api/match_analyze?${params.toString()}`);
-  if (!res.ok) {
-    out.innerHTML = `<div class="card empty-state">${esc(res.error)}</div>`;
-    return;
-  }
-  renderDetailedAnalysis(res.analysis);
 }
 
 function renderDetailedAnalysis(an) {
@@ -912,6 +937,7 @@ function renderDetailedAnalysis(an) {
 
 /* ---------------- Tab 3: Team Power Rankings ---------------- */
 async function loadRankings() {
+  await ensureReady();
   const league = document.getElementById("rank-league").value;
   const tbody = document.getElementById("rankings-tbody");
   if (STATIC_SNAPSHOT) {
@@ -953,10 +979,11 @@ function renderRankingsTable() {
     return RANKINGS_SORT.asc ? va - vb : vb - va;
   });
 
+  RANKINGS_SORTED_VIEW = sorted;
   tbody.innerHTML = sorted
     .map(
-      (t) => `
-      <tr style="cursor:pointer;" onclick="quickInspectTeam('${esc(league)}','${esc(t.team)}')">
+      (t, idx) => `
+      <tr style="cursor:pointer;" onclick="quickInspectTeam('${esc(league)}', ${idx})">
         <td class="text-muted">${t.rank}</td>
         <td><b>${esc(t.team)}</b></td>
         <td class="text-gold">${t.elo.toFixed(1)}</td>
@@ -975,11 +1002,15 @@ function renderRankingsTable() {
     .join("");
 }
 
-async function quickInspectTeam(league, team) {
+let RANKINGS_SORTED_VIEW = [];
+
+async function quickInspectTeam(league, idx) {
+  const t = RANKINGS_SORTED_VIEW[idx];
+  if (!t) return;
   switchTab("analyzer");
   document.getElementById("an-league").value = league;
-  await loadAnalyzerTeams(team, null);
-  showToast(`已載入 ${team} 至對戰分析器，請選擇客隊後點擊「即時分析」`);
+  await loadAnalyzerTeams(t.team, null);
+  showToast(`已載入 ${t.team} 至對戰分析器，請選擇客隊後點擊「即時分析」`);
 }
 
 /* ---------------- Tab 4: Walk-Forward Backtest Lab ---------------- */
@@ -995,6 +1026,7 @@ function updateBacktestSeasons() {
 }
 
 async function runBacktest() {
+  await ensureReady();
   const out = document.getElementById("backtest-output");
 
   if (STATIC_SNAPSHOT) {
@@ -1200,6 +1232,7 @@ function renderBacktestResult(res, isStaticPreset) {
 
 /* ---------------- Boot ---------------- */
 window.addEventListener("DOMContentLoaded", async () => {
-  await loadStatus();
+  INIT_PROMISE = loadStatus();
+  await INIT_PROMISE;
   await loadFixtures();
 });

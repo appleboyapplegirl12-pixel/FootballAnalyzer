@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css" />
+  <link rel="stylesheet" href="static/styles.css?v=2" />
 </head>
 <body>
   <header class="topbar">
@@ -124,7 +124,7 @@
           </div>
           <div class="field" style="min-width:44px;">
             <label>&nbsp;</label>
-            <button class="btn" title="對調主客" onclick="swapTeams()">⇄</button>
+            <button type="button" class="btn" title="對調主客" onclick="swapTeams()">⇄</button>
           </div>
           <div class="field" style="min-width:170px;">
             <label>客隊 (Away)</label>
@@ -152,7 +152,7 @@
           </div>
           <div class="field" style="min-width:110px;">
             <label>&nbsp;</label>
-            <button class="btn btn-primary" onclick="runMatchAnalysis()">⚡ 即時分析</button>
+            <button type="button" class="btn btn-primary" onclick="runMatchAnalysis()">⚡ 即時分析</button>
           </div>
         </div>
       </div>
@@ -269,6 +269,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js"></script>
+  <script src="static/app.js?v=2"></script>
 </body>
 </html>
