@@ -2,10 +2,10 @@ name: Football Quant Daily Analysis & Mobile Dashboard
 
 on:
   schedule:
-    # 排程一（每日香港時間 13:17，返工午飯時間睇最新賽程）
-    - cron: "17 5 * * *"
-    # 排程二（週六及週日香港時間 19:17，歐洲聯賽晚場開波前更新）
-    - cron: "17 11 * * 6,0"
+    # 排程一（每日香港時間 12:00，午飯時間睇最新賽程與日職）
+    - cron: "0 4 * * *"
+    # 排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17 開波前更新）
+    - cron: "17 11 * * 2,3,4,6,0"
 
   workflow_dispatch:
     inputs:
@@ -15,9 +15,9 @@ on:
         default: true
         type: boolean
       min_ev:
-        description: "Telegram 價值投注最低 EV 門檻（例如 0.04 = +4%）"
+        description: "Telegram 價值投注最低 EV 門檻（例如 0.06 = +6%）"
         required: false
-        default: "0.04"
+        default: "0.06"
         type: string
 
 permissions:
@@ -66,7 +66,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          MIN_EV: ${{ inputs.min_ev || '0.04' }}
+          MIN_EV: ${{ inputs.min_ev || '0.06' }}
         run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
 
   deploy-pages:
