@@ -18,6 +18,7 @@ from backtester import run_walkforward_backtest
 from config import LEAGUES, STATIC_DIR
 from data_fetcher import load_fixtures, load_league_matches, load_meta, refresh_all_data
 from models import LeagueAnalyzer
+from team_names_zh import TEAM_ZH
 
 HKT = timezone(timedelta(hours=8))
 
@@ -189,12 +190,14 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
     return {
         "mode": "static",
         "generated_at_hkt": now_hkt,
+        "team_zh": TEAM_ZH,
         "status": {
             "ok": True,
             "updated_at": now_hkt,
             "fixtures_count": len(enriched_fixtures),
             "errors": meta.get("errors", []),
             "leagues": leagues_status,
+            "team_zh": TEAM_ZH,
         },
         "fixtures": enriched_fixtures,
         "rankings": rankings_by_league,

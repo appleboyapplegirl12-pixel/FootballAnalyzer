@@ -22,6 +22,7 @@ from data_fetcher import (
     refresh_all_data,
 )
 from models import LeagueAnalyzer
+from team_names_zh import TEAM_ZH, to_zh
 
 
 class AnalyzerRegistry:
@@ -186,6 +187,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "fixtures_count": len(fixtures),
                 "errors": meta.get("errors", []),
                 "leagues": leagues_info,
+                "team_zh": TEAM_ZH,
             }
         )
 
@@ -212,7 +214,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 continue
             home = fx["home_team"]
             away = fx["away_team"]
-            if search and (search not in home.lower() and search not in away.lower()):
+            if search and (
+                search not in home.lower()
+                and search not in away.lower()
+                and search not in to_zh(home).lower()
+                and search not in to_zh(away).lower()
+            ):
                 continue
             if only_odds and not (fx.get("odds_h") and fx.get("odds_d") and fx.get("odds_a")):
                 continue

@@ -6,14 +6,41 @@ import difflib
 import io
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 import requests
 
 from config import DATA_DIR, LEAGUES, TEAM_NAME_ALIASES, get_recent_seasons
+
+HKT = timezone(timedelta(hours=8))
+try:
+    TZ_UK = ZoneInfo("Europe/London")
+    TZ_HK = ZoneInfo("Asia/Hong_Kong")
+except Exception:
+    TZ_UK = timezone.utc
+    TZ_HK = HKT
+
+
+def _uk_to_hkt(date_str: str, time_str: str) -> tuple[str, str]:
+    """Convert football-data.co.uk UK kickoff date/time (GMT/BST) to HKT (UTC+8)."""
+    if not date_str or not time_str:
+        return date_str, time_str
+    t_clean = time_str.strip()
+    if ":" not in t_clean:
+        return date_str, t_clean
+    try:
+        parts = t_clean.split(":")
+        hh, mm = int(parts[0]), int(parts[1])
+        dt_naive = datetime.strptime(date_str[:10], "%Y-%m-%d").replace(hour=hh, minute=mm)
+        dt_uk = dt_naive.replace(tzinfo=TZ_UK)
+        dt_hk = dt_uk.astimezone(TZ_HK)
+        return dt_hk.strftime("%Y-%m-%d"), dt_hk.strftime("%H:%M")
+    except Exception:
+        return date_str, t_clean
 
 HEADERS = {
     "User-Agent": (
@@ -403,7 +430,7 @@ def fetch_espn_cup_history_and_fixtures(
             date_str = time_str = ""
             if iso_dt:
                 try:
-                    dt_obj = datetime.fromisoformat(iso_dt.replace("Z", "+00:00")).astimezone()
+                    dt_obj = datetime.fromisoformat(iso_dt.replace("Z", "+00:00")).astimezone(HKT)
                     date_str = dt_obj.strftime("%Y-%m-%d")
                     time_str = dt_obj.strftime("%H:%M")
                 except Exception:
@@ -507,13 +534,15 @@ def fetch_football_data_fixtures(
                         if not home or not away:
                             continue
                         dt = row["DateParsed"]
-                        date_str = dt.strftime("%Y-%m-%d") if pd.notna(dt) else str(row.get("Date", ""))
-                        time_str = str(row.get("Time", "")).strip() if pd.notna(row.get("Time")) else ""
+                        raw_date = dt.strftime("%Y-%m-%d") if pd.notna(dt) else str(row.get("Date", ""))
+                        raw_time = str(row.get("Time", "")).strip() if pd.notna(row.get("Time")) else ""
+                        date_str, time_str = _uk_to_hkt(raw_date, raw_time)
                         fixtures.append(
                             {
                                 "league": league,
                                 "date": date_str,
                                 "time": time_str,
+                                "tz": "HKT",
                                 "home_team": home,
                                 "away_team": away,
                                 "odds_h": _safe_float(row.get("AvgH")) or _safe_float(row.get("B365H")) or _safe_float(row.get("PSH")),
@@ -547,13 +576,15 @@ def fetch_football_data_fixtures(
                             if not home or not away:
                                 continue
                             dt = row["DateParsed"]
-                            date_str = dt.strftime("%Y-%m-%d") if pd.notna(dt) else str(row.get("Date", ""))
-                            time_str = str(row.get("Time", "")).strip() if pd.notna(row.get("Time")) else ""
+                            raw_date = dt.strftime("%Y-%m-%d") if pd.notna(dt) else str(row.get("Date", ""))
+                            raw_time = str(row.get("Time", "")).strip() if pd.notna(row.get("Time")) else ""
+                            date_str, time_str = _uk_to_hkt(raw_date, raw_time)
                             fixtures.append(
                                 {
                                     "league": "J1",
                                     "date": date_str,
                                     "time": time_str,
+                                    "tz": "HKT",
                                     "home_team": home,
                                     "away_team": away,
                                     "odds_h": _safe_float(row.get("AvgH")) or _safe_float(row.get("AvgCH")) or _safe_float(row.get("B365H")) or _safe_float(row.get("PH")),
@@ -617,7 +648,7 @@ def fetch_espn_upcoming_fixtures(
             date_str = time_str = ""
             if iso_dt:
                 try:
-                    local_dt = datetime.fromisoformat(iso_dt.replace("Z", "+00:00")).astimezone()
+                    local_dt = datetime.fromisoformat(iso_dt.replace("Z", "+00:00")).astimezone(HKT)
                     ev_date = local_dt.date()
                     if ev_date < today - timedelta(days=1) or ev_date > cutoff:
                         continue
@@ -674,7 +705,7 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
     target_leagues = leagues or list(LEAGUES.keys())
     sess = requests.Session()
     summary: dict[str, Any] = {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT"),
         "leagues": {},
         "fixtures_count": 0,
         "errors": [],
@@ -766,10 +797,14 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
         for fx in espn_fxs:
             key = (fx["league"], fx["home_team"], fx["away_team"])
             if key not in merged:
+                fx["tz"] = "HKT"
                 merged[key] = fx
             else:
-                if not merged[key].get("time") and fx.get("time"):
+                # Prefer ESPN's exact UTC->HKT kickoff timestamp if available
+                if fx.get("date") and fx.get("time"):
+                    merged[key]["date"] = fx["date"]
                     merged[key]["time"] = fx["time"]
+                    merged[key]["tz"] = "HKT"
 
     fixtures_list = sorted(
         merged.values(),

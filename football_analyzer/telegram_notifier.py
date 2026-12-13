@@ -19,6 +19,7 @@ if str(BASE_DIR) not in sys.path:
 from config import LEAGUES
 from data_fetcher import load_fixtures, load_league_matches, load_meta
 from models import LeagueAnalyzer
+from team_names_zh import to_zh
 
 HKT = timezone(timedelta(hours=8))
 
@@ -30,7 +31,8 @@ def _esc(text: Any) -> str:
 def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
     raw_fixtures = load_fixtures()
     analyzers: dict[str, LeagueAnalyzer] = {}
-    today_hkt = datetime.now(HKT).date()
+    now_hkt = datetime.now(HKT)
+    today_hkt = now_hkt.date()
 
     items: list[dict[str, Any]] = []
     for fx in raw_fixtures:
@@ -38,13 +40,21 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
         if lg not in LEAGUES:
             continue
         date_str = fx.get("date", "")
-        # Give UEFA cups a slightly wider lookahead window (10 days) so upcoming matchdays appear
+        time_str = (fx.get("time", "") or "").strip()
         win = 10 if lg in ("UCL", "UEL") else days_window
         cutoff = today_hkt + timedelta(days=win)
         try:
             fx_date = datetime.strptime(date_str[:10], "%Y-%m-%d").date()
             if fx_date < today_hkt or fx_date > cutoff:
                 continue
+            # Exclude matches that already kicked off more than 30 minutes ago (HKT)
+            if time_str and ":" in time_str:
+                hh, mm = map(int, time_str.split(":")[:2])
+                kickoff_hkt = datetime(
+                    fx_date.year, fx_date.month, fx_date.day, hh, mm, tzinfo=HKT
+                )
+                if kickoff_hkt < now_hkt - timedelta(minutes=30):
+                    continue
         except Exception:
             pass
 
@@ -137,10 +147,12 @@ def build_telegram_messages(
             g = an["goals"]
             top_sc = g["top_scores"][0]["score"] if g["top_scores"] else "-"
             tags = " / ".join(t["text"] for t in an["rules"]["tags"][:3])
-            dt_label = f"{it['date'][5:]} {it['time']}".strip()
+            dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
+            h_zh = to_zh(an["home_team"])
+            a_zh = to_zh(an["away_team"])
 
             lines.append(
-                f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(an['home_team'])} vs {_esc(an['away_team'])}</b> "
+                f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> "
                 f"<i>({_esc(dt_label)})</i>\n"
                 f"   🎯 <b>{_esc(bv['label'])}</b> @{bv['book_odds']:.2f} "
                 f"(公平 {bv['fair_odds']:.2f}) ｜ <b>EV +{bv['ev']*100:.1f}%</b> ｜ 凱利 {bv['kelly_pct']:.1f}%\n"
@@ -164,9 +176,11 @@ def build_telegram_messages(
         for it in conf_picks[:3]:
             an = it["analysis"]
             g = an["goals"]
-            dt_label = f"{it['date'][5:]} {it['time']}".strip()
+            dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
+            h_zh = to_zh(an["home_team"])
+            a_zh = to_zh(an["away_team"])
             lines.append(
-                f"• <b>[{_esc(it['league_zh'])}] {_esc(an['home_team'])} vs {_esc(an['away_team'])}</b> ({_esc(dt_label)})\n"
+                f"• <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> ({_esc(dt_label)})\n"
                 f"  傾向：<b>{_esc(an['top_pick']['label'])}</b> ({an['top_pick']['prob']*100:.0f}%) ｜ "
                 f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}%"
             )

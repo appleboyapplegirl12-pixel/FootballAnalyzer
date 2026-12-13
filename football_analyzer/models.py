@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from config import DEFAULT_MODEL_WEIGHTS, DEFAULT_SETTINGS
+from team_names_zh import to_zh
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -808,11 +809,13 @@ class LeagueAnalyzer:
         fair_1x2 = devig_odds([odds_h, odds_d, odds_a])
         fair_ou = devig_odds([odds_o25, odds_u25])
 
+        home_zh = to_zh(home)
+        away_zh = to_zh(away)
         markets: list[dict[str, Any]] = []
         market_defs = [
-            ("1X2", "H", f"主勝 ({home})", ens["H"], odds_h, fair_1x2[0]),
+            ("1X2", "H", f"主勝 ({home_zh})", ens["H"], odds_h, fair_1x2[0]),
             ("1X2", "D", "和局 (Draw)", ens["D"], odds_d, fair_1x2[1]),
-            ("1X2", "A", f"客勝 ({away})", ens["A"], odds_a, fair_1x2[2]),
+            ("1X2", "A", f"客勝 ({away_zh})", ens["A"], odds_a, fair_1x2[2]),
             ("OU25", "O25", "大球 > 2.5", poisson_res["over_25"], odds_o25, fair_ou[0]),
             ("OU25", "U25", "小球 < 2.5", poisson_res["under_25"], odds_u25, fair_ou[1]),
         ]
@@ -861,7 +864,7 @@ class LeagueAnalyzer:
 
         # Top statistical pick even when odds are absent
         top_1x2_key = max(("H", "D", "A"), key=lambda k: ens[k])
-        top_1x2_label = {"H": f"主勝 {home}", "D": "和局", "A": f"客勝 {away}"}[top_1x2_key]
+        top_1x2_label = {"H": f"主勝 {home_zh}", "D": "和局", "A": f"客勝 {away_zh}"}[top_1x2_key]
 
         rules = evaluate_rules(home, away, self.tracker, self.elo, poisson_res, best_ev=best_ev)
 
