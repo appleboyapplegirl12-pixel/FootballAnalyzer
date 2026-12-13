@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FootballQuant" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
+  <link rel="stylesheet" href="static/styles.css?v=3" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">⚽</div>
+      <div>
+        <h1>Football Quant Analyzer</h1>
+        <p>Elo ＋ Dixon-Coles Poisson ＋ ML 邏輯回歸 ＋ 可解釋規則引擎</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="status-pill" class="status-pill">正在載入數據狀態...</div>
+      <button id="btn-refresh" class="btn btn-primary" onclick="refreshData()">
+        <span>🔄 一鍵更新數據與賽程</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="screener" onclick="switchTab('screener')">🎯 即將開賽篩選 (Value Screener)</button>
+      <button class="tab-btn" data-tab="analyzer" onclick="switchTab('analyzer')">🔬 自訂對戰與賠率模擬</button>
+      <button class="tab-btn" data-tab="rankings" onclick="switchTab('rankings')">🏆 球隊戰力榜 (Power Rankings)</button>
+      <button class="tab-btn" data-tab="backtest" onclick="switchTab('backtest')">📈 歷史回測實驗室 (Backtest Lab)</button>
+    </nav>
+
+    <!-- TAB 1: SCREENER -->
+    <section id="tab-screener" class="tab-panel active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">已載入歷史場次</div>
+          <div id="kpi-total-matches" class="kpi-value">-</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">英超・西甲・意甲・德甲・歐聯・歐霸・日職</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">即將開賽場次</div>
+          <div id="kpi-fixtures" class="kpi-value">-</div>
+          <div class="kpi-sub">自動整合 football-data ＋ ESPN</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">正期望值 (EV &gt; 0%) 訊號</div>
+          <div id="kpi-value-bets" class="kpi-value text-pos">-</div>
+          <div class="kpi-sub">按目前篩選結果計算</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">最高價值賽事 EV</div>
+          <div id="kpi-best-ev" class="kpi-value text-gold">-</div>
+          <div id="kpi-best-match" class="kpi-sub">-</div>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="field">
+          <label>聯賽</label>
+          <select id="filter-league" onchange="loadFixtures()">
+            <option value="ALL">全部賽事</option>
+            <option value="E0">英超 (Premier League)</option>
+            <option value="SP1">西甲 (La Liga)</option>
+            <option value="I1">意甲 (Serie A)</option>
+            <option value="D1">德甲 (Bundesliga)</option>
+            <option value="UCL">歐聯 (Champions League)</option>
+            <option value="UEL">歐霸 (Europa League)</option>
+            <option value="J1">日職 (J1 League)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>最低期望值 (EV %)</label>
+          <select id="filter-min-ev" onchange="loadFixtures()">
+            <option value="-100">全部顯示</option>
+            <option value="0">僅正期望值 (&gt; 0%)</option>
+            <option value="3">EV ≥ +3%</option>
+            <option value="5">EV ≥ +5%</option>
+            <option value="8">EV ≥ +8%</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1; min-width:180px;">
+          <label>搜尋球隊</label>
+          <input id="filter-search" type="text" placeholder="輸入球隊名稱 (e.g. Arsenal, Real Madrid)..." oninput="debouncedFixtures()" />
+        </div>
+        <label class="field checkbox-field">
+          <input id="filter-only-odds" type="checkbox" onchange="loadFixtures()" />
+          <span>僅顯示有莊家賠率</span>
+        </label>
+      </div>
+
+      <div id="fixtures-container" class="fixture-grid">
+        <div class="empty-state">正在載入賽程分析...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CUSTOM MATCHUP ANALYZER -->
+    <section id="tab-analyzer" class="tab-panel">
+      <div class="card">
+        <div class="card-title">
+          <span>選擇對戰組合與即時賠率（可手動輸入馬會 HKJC / Bet365 賠率即時計算 EV 與凱利注碼）</span>
+        </div>
+        <div class="filter-bar" style="margin-bottom:0; border:none; padding:0; background:transparent;">
+          <div class="field">
+            <label>聯賽</label>
+            <select id="an-league" onchange="loadAnalyzerTeams()">
+              <option value="E0">英超 (E0)</option>
+              <option value="SP1">西甲 (SP1)</option>
+              <option value="I1">意甲 (I1)</option>
+              <option value="D1">德甲 (D1)</option>
+              <option value="UCL">歐聯 (UCL)</option>
+              <option value="UEL">歐霸 (UEL)</option>
+              <option value="J1">日職 (J1)</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label>主隊 (Home)</label>
+            <select id="an-home"></select>
+          </div>
+          <div class="field" style="min-width:44px;">
+            <label>&nbsp;</label>
+            <button type="button" class="btn" title="對調主客" onclick="swapTeams()">⇄</button>
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label>客隊 (Away)</label>
+            <select id="an-away"></select>
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>主勝賠率</label>
+            <input id="an-odd-h" type="number" step="0.01" min="1.01" placeholder="2.10" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>和局賠率</label>
+            <input id="an-odd-d" type="number" step="0.01" min="1.01" placeholder="3.40" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>客勝賠率</label>
+            <input id="an-odd-a" type="number" step="0.01" min="1.01" placeholder="3.30" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>大 2.5 賠率</label>
+            <input id="an-odd-o25" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>細 2.5 賠率</label>
+            <input id="an-odd-u25" type="number" step="0.01" min="1.01" placeholder="1.95" />
+          </div>
+          <div class="field" style="min-width:110px;">
+            <label>&nbsp;</label>
+            <button type="button" class="btn btn-primary" onclick="runMatchAnalysis()">⚡ 即時分析</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="analyzer-output">
+        <div class="card empty-state">請選擇主客隊並按下「即時分析」，或喺「即將開賽篩選」點擊任何一場比賽深入分析。</div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TEAM POWER RANKINGS -->
+    <section id="tab-rankings" class="tab-panel">
+      <div class="filter-bar">
+        <div class="field">
+          <label>選擇聯賽</label>
+          <select id="rank-league" onchange="loadRankings()">
+            <option value="E0">英超 (Premier League)</option>
+            <option value="SP1">西甲 (La Liga)</option>
+            <option value="I1">意甲 (Serie A)</option>
+            <option value="D1">德甲 (Bundesliga)</option>
+            <option value="UCL">歐聯 (Champions League)</option>
+            <option value="UEL">歐霸 (Europa League)</option>
+            <option value="J1">日職 (J1 League)</option>
+          </select>
+        </div>
+        <div class="text-muted" style="font-size:12px; padding-bottom:6px;">
+          提示：點擊欄位標題可排序；防守指數越低代表防守越穩固。點擊球隊可快速載入至對戰分析器。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table id="rankings-table">
+            <thead>
+              <tr>
+                <th onclick="sortRankings('rank')">#</th>
+                <th onclick="sortRankings('team')">球隊</th>
+                <th onclick="sortRankings('elo')">Elo 戰力 ▾</th>
+                <th onclick="sortRankings('attack')">進攻指數</th>
+                <th onclick="sortRankings('defense')">防守指數</th>
+                <th>近 5 場走勢</th>
+                <th onclick="sortRankings('ppg5')">近5場均分</th>
+                <th onclick="sortRankings('gf5')">均入/失</th>
+                <th onclick="sortRankings('sot_ratio5')">射正佔比</th>
+                <th onclick="sortRankings('home_ppg')">主場均分</th>
+                <th onclick="sortRankings('away_ppg')">客場均分</th>
+                <th onclick="sortRankings('o25_rate10')">近10大2.5%</th>
+                <th onclick="sortRankings('btts_rate10')">近10雙進%</th>
+              </tr>
+            </thead>
+            <tbody id="rankings-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BACKTEST LAB -->
+    <section id="tab-backtest" class="tab-panel">
+      <div class="filter-bar">
+        <div class="field">
+          <label>回測聯賽</label>
+          <select id="bt-league" onchange="updateBacktestSeasons()">
+            <option value="E0">英超 (E0)</option>
+            <option value="SP1">西甲 (SP1)</option>
+            <option value="I1">意甲 (I1)</option>
+            <option value="D1">德甲 (D1)</option>
+            <option value="UCL">歐聯 (UCL)</option>
+            <option value="UEL">歐霸 (UEL)</option>
+            <option value="J1">日職 (J1)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>賽季範圍</label>
+          <select id="bt-season">
+            <option value="ALL">全部已載入賽季</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>回測盤口</label>
+          <select id="bt-market">
+            <option value="1X2">1X2 勝平負</option>
+            <option value="OU25">大小球 2.5</option>
+            <option value="ALL">1X2 ＋ 大小球混合</option>
+          </select>
+        </div>
+        <div class="field" style="min-width:105px; width:110px;">
+          <label>最低 EV (%)</label>
+          <input id="bt-min-ev" type="number" step="1" min="0" max="40" value="4" />
+        </div>
+        <div class="field" style="min-width:90px; width:95px;">
+          <label>最低賠率</label>
+          <input id="bt-min-odds" type="number" step="0.05" min="1.05" value="1.45" />
+        </div>
+        <div class="field" style="min-width:90px; width:95px;">
+          <label>最高賠率</label>
+          <input id="bt-max-odds" type="number" step="0.1" min="1.2" value="4.20" />
+        </div>
+        <div class="field">
+          <label>注碼策略</label>
+          <select id="bt-staking">
+            <option value="flat">固定注碼 (1 unit / 場)</option>
+            <option value="kelly">1/4 凱利公式 (複利)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <button id="btn-run-bt" class="btn btn-primary" onclick="runBacktest()">🚀 執行 Walk-Forward 回測</button>
+        </div>
+      </div>
+
+      <div id="backtest-output">
+        <div class="card empty-state">
+          設定參數後點擊「執行 Walk-Forward 回測」。系統會嚴格按時間順序逐場推演（零未來數據洩漏），並用歷史真實莊家賠率計算 ROI、最大回撤、Brier Score 校準度與資金曲線。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="static/app.js?v=3"></script>
+</body>
+</html>
