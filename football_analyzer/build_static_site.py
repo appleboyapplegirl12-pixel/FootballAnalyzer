@@ -105,6 +105,11 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
                 "sot_ratio5": ts["sot_ratio5"],
                 "home_ppg": ts["home_ppg"],
                 "away_ppg": ts["away_ppg"],
+                "cf": round(analyzer.corners.cf.get(t, 1.0), 4) if analyzer.corners.is_fitted else None,
+                "ca": round(analyzer.corners.ca.get(t, 1.0), 4) if analyzer.corners.is_fitted else None,
+                "cf5": ts["cf5"],
+                "ca5": ts["ca5"],
+                "co95_rate10": ts["co95_rate10"],
             }
 
         # Compact H2H map for active teams
@@ -119,6 +124,10 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             "avg_away_goals": round(analyzer.poisson.avg_away_goals, 4),
             "rho": analyzer.poisson.rho,
             "elo_home_adv": analyzer.elo.home_adv,
+            "corners_available": analyzer.corners.is_fitted,
+            "avg_home_corners": round(analyzer.corners.avg_home_corners, 4) if analyzer.corners.is_fitted else None,
+            "avg_away_corners": round(analyzer.corners.avg_away_corners, 4) if analyzer.corners.is_fitted else None,
+            "corner_r": analyzer.corners.dispersion_r,
             "teams": team_details,
             "h2h": h2h_map,
         }

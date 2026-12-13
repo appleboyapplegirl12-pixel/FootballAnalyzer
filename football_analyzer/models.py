@@ -191,6 +191,253 @@ def eval_asian_handicap(
     }
 
 
+def format_ou_zh(line: float) -> str:
+    """Format an Over/Under line into HKJC-friendly label (e.g. 2.25 -> 2/2.5)."""
+    q = round(float(line) * 4.0)
+    if q % 2 != 0:
+        lo = (q - 1) / 4.0
+        hi = (q + 1) / 4.0
+        return f"{lo:g}/{hi:g}"
+    return f"{q / 4.0:g}"
+
+
+def ou_settle_profit(total: int, line: float, side: str, odds: float) -> tuple[float, str]:
+    """Exact settlement for Over ('O') or Under ('U') supporting quarter/half/whole lines."""
+    q = round(float(line) * 4.0)
+    if q % 2 != 0:
+        l1 = (q - 1) / 4.0
+        l2 = (q + 1) / 4.0
+    else:
+        l1 = l2 = q / 4.0
+
+    def _half_res(ln: float) -> float:
+        diff = (total - ln) if side == "O" else (ln - total)
+        if diff > 1e-6:
+            return odds - 1.0
+        if diff < -1e-6:
+            return -1.0
+        return 0.0
+
+    r1 = _half_res(l1)
+    r2 = _half_res(l2)
+    prof = 0.5 * (r1 + r2)
+    if r1 > 0 and r2 > 0:
+        return prof, "W"
+    if (r1 > 0 and r2 == 0) or (r2 > 0 and r1 == 0):
+        return prof, "HW"
+    if r1 == 0 and r2 == 0:
+        return 0.0, "P"
+    if (r1 < 0 and r2 == 0) or (r2 < 0 and r1 == 0):
+        return prof, "HL"
+    return prof, "L"
+
+
+def eval_over_under_matrix(
+    score_matrix: np.ndarray,
+    line: float,
+    side: str = "O",
+    odds: float | None = None,
+) -> dict[str, Any]:
+    """Evaluate exact Over/Under probabilities, fair odds, EV, and 1/4 Kelly for ANY goal line."""
+    p_w = p_hw = p_p = p_hl = p_l = 0.0
+    ev = 0.0
+    use_odds = float(odds) if (odds is not None and odds > 1.0) else 2.0
+
+    rows, cols = score_matrix.shape
+    for i in range(rows):
+        for j in range(cols):
+            p = float(score_matrix[i, j])
+            if p <= 0:
+                continue
+            prof, code = ou_settle_profit(i + j, line, side, use_odds)
+            if code == "W":
+                p_w += p
+            elif code == "HW":
+                p_hw += p
+            elif code == "P":
+                p_p += p
+            elif code == "HL":
+                p_hl += p
+            else:
+                p_l += p
+            if odds is not None and odds > 1.0:
+                ev += p * prof
+
+    win_eq = p_w + 0.5 * p_hw
+    loss_eq = p_l + 0.5 * p_hl
+    active = win_eq + loss_eq
+    eff_prob = (win_eq / active) if active > 1e-6 else 0.5
+    fair_odds = (1.0 + loss_eq / win_eq) if win_eq > 1e-6 else 99.0
+
+    kelly_pct = 0.0
+    if odds is not None and odds > 1.0 and ev > 0:
+        full_k = ev / (odds - 1.0)
+        kelly_pct = min(
+            DEFAULT_SETTINGS["max_stake_pct"],
+            full_k * DEFAULT_SETTINGS["kelly_fraction"],
+        ) * 100.0
+
+    return {
+        "line": round(float(line), 2),
+        "line_zh": format_ou_zh(line),
+        "eff_prob": round(eff_prob, 4),
+        "fair_odds": round(fair_odds, 2),
+        "p_win": round(p_w, 4),
+        "p_half_win": round(p_hw, 4),
+        "p_push": round(p_p, 4),
+        "p_half_loss": round(p_hl, 4),
+        "p_loss": round(p_l, 4),
+        "ev": round(ev, 4) if (odds is not None and odds > 1.0) else None,
+        "kelly_pct": round(kelly_pct, 2),
+    }
+
+
+def _negbin_pmf(k: int, mean: float, r: float = 12.0) -> float:
+    """Negative Binomial PMF parameterized by mean and dispersion r (larger r -> closer to Poisson)."""
+    mu = max(0.2, float(mean))
+    p = r / (r + mu)
+    log_coeff = math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1)
+    return math.exp(log_coeff + r * math.log(p) + k * math.log(1.0 - p))
+
+
+class CornerNegBinModel:
+    """Time-decayed Negative Binomial model for match corners (HC / AC)."""
+
+    def __init__(self, decay_rate: float = 0.0025, reg_strength: float = 4.0, dispersion_r: float = 12.0):
+        self.decay_rate = decay_rate
+        self.reg_strength = reg_strength
+        self.dispersion_r = dispersion_r
+        self.is_fitted: bool = False
+        self.avg_home_corners: float = 5.4
+        self.avg_away_corners: float = 4.4
+        self.cf: dict[str, float] = {}  # Corners-For strength
+        self.ca: dict[str, float] = {}  # Corners-Against strength
+
+    def fit(self, df: pd.DataFrame, ref_date: pd.Timestamp | None = None) -> "CornerNegBinModel":
+        if df.empty or "HC" not in df.columns or "AC" not in df.columns:
+            self.is_fitted = False
+            return self
+        cdf = df.dropna(subset=["HC", "AC"]).copy()
+        if len(cdf) < 30:
+            self.is_fitted = False
+            return self
+
+        ref = ref_date or cdf["Date"].max()
+        days_ago = np.maximum(0.0, (ref - cdf["Date"]).dt.days.to_numpy(dtype=float))
+        weights = np.exp(-self.decay_rate * days_ago)
+        w_sum = float(weights.sum())
+        if w_sum <= 0:
+            weights = np.ones(len(cdf), dtype=float)
+            w_sum = float(len(cdf))
+
+        hc = cdf["HC"].to_numpy(dtype=float)
+        ac = cdf["AC"].to_numpy(dtype=float)
+        self.avg_home_corners = _clamp(float(np.sum(weights * hc) / w_sum), 3.0, 8.0)
+        self.avg_away_corners = _clamp(float(np.sum(weights * ac) / w_sum), 2.5, 7.0)
+
+        teams = sorted(set(cdf["HomeTeam"].unique()) | set(cdf["AwayTeam"].unique()))
+        t2i = {t: i for i, t in enumerate(teams)}
+        n = len(teams)
+        h_idx = cdf["HomeTeam"].map(t2i).to_numpy(dtype=int)
+        a_idx = cdf["AwayTeam"].map(t2i).to_numpy(dtype=int)
+
+        cf = np.ones(n, dtype=float)
+        ca = np.ones(n, dtype=float)
+        reg = self.reg_strength
+
+        for _ in range(25):
+            num_cf = np.full(n, reg, dtype=float)
+            den_cf = np.full(n, reg, dtype=float)
+            np.add.at(num_cf, h_idx, weights * hc)
+            np.add.at(den_cf, h_idx, weights * self.avg_home_corners * ca[a_idx])
+            np.add.at(num_cf, a_idx, weights * ac)
+            np.add.at(den_cf, a_idx, weights * self.avg_away_corners * ca[h_idx])
+            cf_new = np.clip(num_cf / np.maximum(den_cf, 1e-6), 0.55, 1.75)
+            cf_new /= np.mean(cf_new)
+
+            num_ca = np.full(n, reg, dtype=float)
+            den_ca = np.full(n, reg, dtype=float)
+            np.add.at(num_ca, h_idx, weights * ac)
+            np.add.at(den_ca, h_idx, weights * self.avg_away_corners * cf_new[a_idx])
+            np.add.at(num_ca, a_idx, weights * hc)
+            np.add.at(den_ca, a_idx, weights * self.avg_home_corners * cf_new[h_idx])
+            ca_new = np.clip(num_ca / np.maximum(den_ca, 1e-6), 0.55, 1.75)
+            ca_new /= np.mean(ca_new)
+
+            if np.max(np.abs(cf_new - cf)) < 1e-4 and np.max(np.abs(ca_new - ca)) < 1e-4:
+                cf, ca = cf_new, ca_new
+                break
+            cf, ca = cf_new, ca_new
+
+        self.cf = {t: float(cf[i]) for i, t in enumerate(teams)}
+        self.ca = {t: float(ca[i]) for i, t in enumerate(teams)}
+        self.is_fitted = True
+        return self
+
+    def predict(
+        self,
+        home: str,
+        away: str,
+        corner_line: float | None = None,
+        odds_co: float | None = None,
+        odds_cu: float | None = None,
+    ) -> dict[str, Any] | None:
+        if not self.is_fitted:
+            return None
+        mu_h = _clamp(self.avg_home_corners * self.cf.get(home, 1.0) * self.ca.get(away, 1.0), 2.0, 11.0)
+        mu_a = _clamp(self.avg_away_corners * self.cf.get(away, 1.0) * self.ca.get(home, 1.0), 1.5, 10.0)
+        mu_tot = mu_h + mu_a
+
+        max_c = 18
+        ph = np.array([_negbin_pmf(k, mu_h, self.dispersion_r) for k in range(max_c + 1)])
+        pa = np.array([_negbin_pmf(k, mu_a, self.dispersion_r) for k in range(max_c + 1)])
+        ph /= ph.sum()
+        pa /= pa.sum()
+        mat = np.outer(ph, pa)
+
+        p_home_more = float(np.tril(mat, k=-1).sum())
+        p_tie = float(np.trace(mat))
+        p_away_more = float(np.triu(mat, k=1).sum())
+
+        std_lines = [7.5, 8.5, 9.5, 10.5, 11.5, 12.5]
+        lines_table = []
+        for ln in std_lines:
+            eo = eval_over_under_matrix(mat, ln, side="O")
+            eu = eval_over_under_matrix(mat, ln, side="U")
+            lines_table.append(
+                {
+                    "line": ln,
+                    "line_zh": format_ou_zh(ln),
+                    "over_prob": eo["eff_prob"],
+                    "over_fair": eo["fair_odds"],
+                    "under_prob": eu["eff_prob"],
+                    "under_fair": eu["fair_odds"],
+                }
+            )
+
+        rec_line = round(mu_tot - 0.5) + 0.5
+        rec_line = _clamp(rec_line, 7.5, 13.5)
+        active_line = float(corner_line) if corner_line is not None else rec_line
+        over_eval = eval_over_under_matrix(mat, active_line, side="O", odds=odds_co)
+        under_eval = eval_over_under_matrix(mat, active_line, side="U", odds=odds_cu)
+
+        return {
+            "available": True,
+            "exp_home": round(mu_h, 2),
+            "exp_away": round(mu_a, 2),
+            "exp_total": round(mu_tot, 2),
+            "home_more": round(p_home_more, 4),
+            "tie": round(p_tie, 4),
+            "away_more": round(p_away_more, 4),
+            "line": round(active_line, 2),
+            "line_zh": format_ou_zh(active_line),
+            "recommended_line": rec_line,
+            "over_eval": over_eval,
+            "under_eval": under_eval,
+            "lines_table": lines_table,
+        }
+
+
 # ---------------------------------------------------------------------------
 # 1. Dynamic Elo Rating System
 # ---------------------------------------------------------------------------
@@ -453,6 +700,23 @@ class DixonColesPoisson:
                 }
             )
 
+        # Build HKJC Over/Under goal lines reference table (1.5 to 3.5)
+        ou_table = []
+        for gl in (1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5):
+            eo = eval_over_under_matrix(matrix, gl, side="O")
+            eu = eval_over_under_matrix(matrix, gl, side="U")
+            ou_table.append(
+                {
+                    "line": gl,
+                    "line_zh": format_ou_zh(gl),
+                    "over_prob": eo["eff_prob"],
+                    "over_fair": eo["fair_odds"],
+                    "under_prob": eu["eff_prob"],
+                    "under_fair": eu["fair_odds"],
+                    "push_prob": eo["p_push"],
+                }
+            )
+
         return {
             "probs": {"H": p_h, "D": p_d, "A": p_a},
             "xg_home": round(lam_h, 2),
@@ -468,6 +732,7 @@ class DixonColesPoisson:
             "raw_matrix": matrix,
             "ah_recommended_line": round(center_q, 2),
             "ah_table": ah_table,
+            "ou_table": ou_table,
         }
 
 
@@ -521,6 +786,10 @@ class TeamStateTracker:
                 "o25_rate": 0.50,
                 "btts_rate": 0.50,
                 "win_rate": 0.35,
+                "cf": None,
+                "ca": None,
+                "co95_rate": None,
+                "co105_rate": None,
             }
         n = len(recent)
         pts = sum(r["pts"] for r in recent)
@@ -533,6 +802,17 @@ class TeamStateTracker:
         o25 = sum(1 for r in recent if (r["gf"] + r["ga"]) >= 3)
         btts = sum(1 for r in recent if r["gf"] >= 1 and r["ga"] >= 1)
         wins = sum(1 for r in recent if r["res"] == "W")
+
+        c_recs = [r for r in recent if r.get("c_for") is not None and r.get("c_ag") is not None]
+        if c_recs:
+            cn = len(c_recs)
+            cf_avg = sum(r["c_for"] for r in c_recs) / cn
+            ca_avg = sum(r["c_ag"] for r in c_recs) / cn
+            co95 = sum(1 for r in c_recs if (r["c_for"] + r["c_ag"]) >= 10) / cn
+            co105 = sum(1 for r in c_recs if (r["c_for"] + r["c_ag"]) >= 11) / cn
+        else:
+            cf_avg = ca_avg = co95 = co105 = None
+
         return {
             "n": n,
             "ppg": pts / n,
@@ -543,6 +823,10 @@ class TeamStateTracker:
             "o25_rate": o25 / n,
             "btts_rate": btts / n,
             "win_rate": wins / n,
+            "cf": cf_avg,
+            "ca": ca_avg,
+            "co95_rate": co95,
+            "co105_rate": co105,
         }
 
     def extract_features(
@@ -590,8 +874,12 @@ class TeamStateTracker:
 
         hst = getattr(row, "HST", np.nan)
         ast = getattr(row, "AST", np.nan)
+        hc = getattr(row, "HC", np.nan)
+        ac = getattr(row, "AC", np.nan)
         hst_v = float(hst) if pd.notna(hst) else None
         ast_v = float(ast) if pd.notna(ast) else None
+        hc_v = float(hc) if pd.notna(hc) else None
+        ac_v = float(ac) if pd.notna(ac) else None
 
         if hg > ag:
             h_pts, a_pts, h_res, a_res = 3, 0, "W", "L"
@@ -610,6 +898,8 @@ class TeamStateTracker:
             "res": h_res,
             "sot_for": hst_v,
             "sot_ag": ast_v,
+            "c_for": hc_v,
+            "c_ag": ac_v,
         }
         a_rec = {
             "date": dt_str,
@@ -621,6 +911,8 @@ class TeamStateTracker:
             "res": a_res,
             "sot_for": ast_v,
             "sot_ag": hst_v,
+            "c_for": ac_v,
+            "c_ag": hc_v,
         }
         self.all_matches[home].append(h_rec)
         self.all_matches[away].append(a_rec)
@@ -661,6 +953,10 @@ class TeamStateTracker:
             "away_ppg": round(sa["ppg"], 2),
             "o25_rate10": round(s10["o25_rate"], 3),
             "btts_rate10": round(s10["btts_rate"], 3),
+            "cf5": round(s5["cf"], 2) if s5["cf"] is not None else None,
+            "ca5": round(s5["ca"], 2) if s5["ca"] is not None else None,
+            "co95_rate10": round(s10["co95_rate"], 3) if s10["co95_rate"] is not None else None,
+            "co105_rate10": round(s10["co105_rate"], 3) if s10["co105_rate"] is not None else None,
         }
 
     def get_h2h_records(self, home: str, away: str, limit: int = 6) -> list[dict[str, Any]]:
@@ -776,6 +1072,7 @@ def evaluate_rules(
     elo: EloRatingSystem,
     poisson_res: dict[str, Any],
     best_ev: float | None = None,
+    corner_res: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute interpretable 0-100 rule scores and Chinese insight tags."""
     hs = tracker.get_team_summary(home)
@@ -855,6 +1152,12 @@ def evaluate_rules(
     elif best_ev is not None and best_ev >= 0.02:
         tags.append({"text": f"正期望值 +{best_ev * 100:.1f}%", "tone": "emerald"})
 
+    if corner_res and corner_res.get("available"):
+        if corner_res["exp_total"] >= 10.7:
+            tags.append({"text": f"角球大傾向 ({corner_res['exp_total']})", "tone": "amber"})
+        elif corner_res["exp_total"] <= 8.8:
+            tags.append({"text": f"角球細傾向 ({corner_res['exp_total']})", "tone": "slate"})
+
     return {
         "home_rule_score": round(home_composite, 1),
         "away_rule_score": round(away_composite, 1),
@@ -880,6 +1183,7 @@ class LeagueAnalyzer:
         self.weights = weights or dict(DEFAULT_MODEL_WEIGHTS)
         self.elo = EloRatingSystem()
         self.poisson = DixonColesPoisson()
+        self.corners = CornerNegBinModel()
         self.tracker = TeamStateTracker()
         self.ml = MultinomialLogReg()
         self.teams: list[str] = []
@@ -923,8 +1227,9 @@ class LeagueAnalyzer:
         if X_rows:
             self.ml.fit(np.vstack(X_rows), np.array(y_rows, dtype=int))
 
-        # Fit time-decayed Dixon-Coles Poisson on full historical dataset
+        # Fit time-decayed Dixon-Coles Poisson and Corner model on full historical dataset
         self.poisson.fit(self.df)
+        self.corners.fit(self.df)
 
     def analyze_match(
         self,
@@ -935,9 +1240,13 @@ class LeagueAnalyzer:
         odds_a: float | None = None,
         odds_o25: float | None = None,
         odds_u25: float | None = None,
+        ou_line: float | None = None,
         ah_line: float | None = None,
         odds_ahh: float | None = None,
         odds_aha: float | None = None,
+        corner_line: float | None = None,
+        odds_co: float | None = None,
+        odds_cu: float | None = None,
         match_date: str | None = None,
     ) -> dict[str, Any]:
         dt_ts = pd.to_datetime(match_date, errors="coerce") if match_date else pd.Timestamp.now()
@@ -971,13 +1280,17 @@ class LeagueAnalyzer:
 
         home_zh = to_zh(home)
         away_zh = to_zh(away)
+        raw_mat = poisson_res["raw_matrix"]
+        active_ou_line = float(ou_line) if ou_line is not None else 2.5
+        ou_o_eval = eval_over_under_matrix(raw_mat, active_ou_line, side="O", odds=odds_o25)
+        ou_u_eval = eval_over_under_matrix(raw_mat, active_ou_line, side="U", odds=odds_u25)
+        ou_lbl = format_ou_zh(active_ou_line)
+
         markets: list[dict[str, Any]] = []
         market_defs = [
             ("1X2", "H", f"主勝 ({home_zh})", ens["H"], odds_h, fair_1x2[0]),
             ("1X2", "D", "和局 (Draw)", ens["D"], odds_d, fair_1x2[1]),
             ("1X2", "A", f"客勝 ({away_zh})", ens["A"], odds_a, fair_1x2[2]),
-            ("OU25", "O25", "大球 > 2.5", poisson_res["over_25"], odds_o25, fair_ou[0]),
-            ("OU25", "U25", "小球 < 2.5", poisson_res["under_25"], odds_u25, fair_ou[1]),
         ]
         for mtype, code, label, prob, odd, fair_p in market_defs:
             ev = (prob * odd - 1.0) if (odd is not None and odd > 1.0) else None
@@ -1007,9 +1320,28 @@ class LeagueAnalyzer:
                 }
             )
 
+        # Flexible Over/Under Goals (supports 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0)
+        for code, lbl, ev_obj, book_o, fair_p in [
+            ("O_GL", f"大球 > {ou_lbl}", ou_o_eval, odds_o25, fair_ou[0]),
+            ("U_GL", f"小球 < {ou_lbl}", ou_u_eval, odds_u25, fair_ou[1]),
+        ]:
+            markets.append(
+                {
+                    "market": "OU",
+                    "selection": code,
+                    "label": lbl,
+                    "model_prob": ev_obj["eff_prob"],
+                    "fair_odds": ev_obj["fair_odds"],
+                    "book_odds": round(book_o, 2) if book_o else None,
+                    "implied_prob": round(fair_p, 4) if fair_p else None,
+                    "ev": ev_obj["ev"],
+                    "edge": round(ev_obj["eff_prob"] - fair_p, 4) if fair_p is not None else None,
+                    "kelly_pct": ev_obj["kelly_pct"],
+                }
+            )
+
         # Evaluate Asian Handicap (use provided bookmaker line, else recommended balanced line)
         active_ah_line = ah_line if ah_line is not None else poisson_res["ah_recommended_line"]
-        raw_mat = poisson_res["raw_matrix"]
         ah_h_eval = eval_asian_handicap(raw_mat, active_ah_line, side="H", odds=odds_ahh)
         ah_a_eval = eval_asian_handicap(raw_mat, active_ah_line, side="A", odds=odds_aha)
         fair_ah = devig_odds([odds_ahh, odds_aha])
@@ -1034,6 +1366,31 @@ class LeagueAnalyzer:
                 }
             )
 
+        # Corner analysis (Big 4 European leagues with HC/AC)
+        corner_res = self.corners.predict(
+            home, away, corner_line=corner_line, odds_co=odds_co, odds_cu=odds_cu
+        )
+        if corner_res and (odds_co or odds_cu):
+            fair_c = devig_odds([odds_co, odds_cu])
+            for code, lbl, ev_obj, book_o, fair_p in [
+                ("C_O", f"角球大 > {corner_res['line_zh']}", corner_res["over_eval"], odds_co, fair_c[0]),
+                ("C_U", f"角球細 < {corner_res['line_zh']}", corner_res["under_eval"], odds_cu, fair_c[1]),
+            ]:
+                markets.append(
+                    {
+                        "market": "CORNER",
+                        "selection": code,
+                        "label": lbl,
+                        "model_prob": ev_obj["eff_prob"],
+                        "fair_odds": ev_obj["fair_odds"],
+                        "book_odds": round(book_o, 2) if book_o else None,
+                        "implied_prob": round(fair_p, 4) if fair_p else None,
+                        "ev": ev_obj["ev"],
+                        "edge": round(ev_obj["eff_prob"] - fair_p, 4) if fair_p is not None else None,
+                        "kelly_pct": ev_obj["kelly_pct"],
+                    }
+                )
+
         value_bets = [m for m in markets if m["ev"] is not None and m["ev"] > 0]
         value_bets.sort(key=lambda x: x["ev"], reverse=True)
         best_bet = value_bets[0] if value_bets else None
@@ -1053,7 +1410,9 @@ class LeagueAnalyzer:
         top_1x2_key = max(("H", "D", "A"), key=lambda k: ens[k])
         top_1x2_label = {"H": f"主勝 {home_zh}", "D": "和局", "A": f"客勝 {away_zh}"}[top_1x2_key]
 
-        rules = evaluate_rules(home, away, self.tracker, self.elo, poisson_res, best_ev=best_ev)
+        rules = evaluate_rules(
+            home, away, self.tracker, self.elo, poisson_res, best_ev=best_ev, corner_res=corner_res
+        )
 
         return {
             "league": self.league,
@@ -1081,7 +1440,10 @@ class LeagueAnalyzer:
                 "btts_no": poisson_res["btts_no"],
                 "top_scores": poisson_res["top_scores"],
                 "score_matrix": poisson_res["score_matrix"],
+                "ou_line": active_ou_line,
+                "ou_table": poisson_res["ou_table"],
             },
+            "corners": corner_res,
             "markets": markets,
             "asian_handicap": {
                 "line": active_ah_line,
@@ -1136,6 +1498,9 @@ class LeagueAnalyzer:
                     "away_ppg": ts["away_ppg"],
                     "o25_rate10": ts["o25_rate10"],
                     "btts_rate10": ts["btts_rate10"],
+                    "cf5": ts["cf5"],
+                    "ca5": ts["ca5"],
+                    "co95_rate10": ts["co95_rate10"],
                     "matches_played": ts["matches_played"],
                 }
             )

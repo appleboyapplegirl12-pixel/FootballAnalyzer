@@ -300,6 +300,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 status=400,
             )
 
+        ou_line_raw = (qs.get("ou_line") or [None])[0]
+        try:
+            ou_line = round(float(ou_line_raw), 2) if (ou_line_raw and 0.5 <= float(ou_line_raw) <= 6.5) else None
+        except Exception:
+            ou_line = None
+
+        c_line_raw = (qs.get("corner_line") or [None])[0]
+        try:
+            corner_line = round(float(c_line_raw), 2) if (c_line_raw and c_line_raw != "AUTO" and 4.5 <= float(c_line_raw) <= 18.5) else None
+        except Exception:
+            corner_line = None
+
         res = analyzer.analyze_match(
             home=home,
             away=away,
@@ -308,9 +320,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             odds_a=_parse_opt_float((qs.get("odds_a") or [None])[0]),
             odds_o25=_parse_opt_float((qs.get("odds_o25") or [None])[0]),
             odds_u25=_parse_opt_float((qs.get("odds_u25") or [None])[0]),
+            ou_line=ou_line,
             ah_line=_parse_opt_line((qs.get("ah_line") or [None])[0]),
             odds_ahh=_parse_opt_float((qs.get("odds_ahh") or [None])[0]),
             odds_aha=_parse_opt_float((qs.get("odds_aha") or [None])[0]),
+            corner_line=corner_line,
+            odds_co=_parse_opt_float((qs.get("odds_co") or [None])[0]),
+            odds_cu=_parse_opt_float((qs.get("odds_cu") or [None])[0]),
         )
         self._send_json({"ok": True, "analysis": res})
 
