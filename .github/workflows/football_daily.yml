@@ -2,10 +2,10 @@ name: Football Quant Daily Analysis & Mobile Dashboard
 
 on:
   schedule:
-    # 排程一（每日香港時間 12:00，午飯時間睇最新賽程與日職）
-    - cron: "0 4 * * *"
+    # 排程一（每日香港時間 11:53，避開 12:00 整點尖峰降低 GitHub 丟包）
+    - cron: "53 3 * * *"
     # 排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17 開波前更新）
-    - cron: "17 11 * * 2,3,4,6,0"
+    - cron: "17 11 * * 0,2,3,4,6"
 
   workflow_dispatch:
     inputs:
