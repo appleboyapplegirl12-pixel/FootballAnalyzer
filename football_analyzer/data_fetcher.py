@@ -70,12 +70,13 @@ KEEP_NUMERIC_COLS = [
     "P>2.5", "P<2.5",
     "Avg>2.5", "Avg<2.5",
     "Max>2.5", "Max<2.5",
+    "AHh", "AvgAHH", "AvgAHA", "B365AHH", "B365AHA", "PAHH", "PAHA",
 ]
 
 OUTPUT_COLS = (
     ["League", "Season", "Date", "HomeTeam", "AwayTeam", "FTR"]
     + KEEP_NUMERIC_COLS
-    + ["OddsH", "OddsD", "OddsA", "OddsO25", "OddsU25"]
+    + ["OddsH", "OddsD", "OddsA", "OddsO25", "OddsU25", "AHLine", "OddsAHH", "OddsAHA"]
 )
 
 
@@ -85,6 +86,17 @@ def _safe_float(val: Any) -> float | None:
             return None
         f = float(val)
         return f if np.isfinite(f) and f > 1.0 else None
+    except Exception:
+        return None
+
+
+def _safe_line(val: Any) -> float | None:
+    """Parse an Asian Handicap line (can be negative, 0, or positive, e.g. -0.75)."""
+    try:
+        if val is None or val == "" or pd.isna(val):
+            return None
+        f = float(val)
+        return round(f, 2) if np.isfinite(f) and -5.0 <= f <= 5.0 else None
     except Exception:
         return None
 
@@ -175,6 +187,9 @@ def _normalize_match_df(df: pd.DataFrame, league: str, season: str) -> pd.DataFr
     df["OddsU25"] = (
         df["Avg<2.5"].combine_first(df["B365<2.5"]).combine_first(df["P<2.5"])
     )
+    df["AHLine"] = df["AHh"]
+    df["OddsAHH"] = df["AvgAHH"].combine_first(df["B365AHH"]).combine_first(df["PAHH"])
+    df["OddsAHA"] = df["AvgAHA"].combine_first(df["B365AHA"]).combine_first(df["PAHA"])
 
     return df[OUTPUT_COLS].copy()
 
@@ -550,6 +565,9 @@ def fetch_football_data_fixtures(
                                 "odds_a": _safe_float(row.get("AvgA")) or _safe_float(row.get("B365A")) or _safe_float(row.get("PSA")),
                                 "odds_o25": _safe_float(row.get("Avg>2.5")) or _safe_float(row.get("B365>2.5")) or _safe_float(row.get("P>2.5")),
                                 "odds_u25": _safe_float(row.get("Avg<2.5")) or _safe_float(row.get("B365<2.5")) or _safe_float(row.get("P<2.5")),
+                                "ah_line": _safe_line(row.get("AHh")),
+                                "odds_ahh": _safe_float(row.get("AvgAHH")) or _safe_float(row.get("B365AHH")) or _safe_float(row.get("PAHH")),
+                                "odds_aha": _safe_float(row.get("AvgAHA")) or _safe_float(row.get("B365AHA")) or _safe_float(row.get("PAHA")),
                                 "b365_h": _safe_float(row.get("B365H")),
                                 "b365_d": _safe_float(row.get("B365D")),
                                 "b365_a": _safe_float(row.get("B365A")),

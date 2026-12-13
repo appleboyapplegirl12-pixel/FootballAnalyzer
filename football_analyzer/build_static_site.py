@@ -124,7 +124,7 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
         }
 
         if include_backtests:
-            for mkt in ("1X2", "OU25"):
+            for mkt in ("1X2", "OU25", "AH"):
                 bt = run_walkforward_backtest(
                     df=df,
                     market=mkt,
@@ -156,6 +156,9 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             odds_a=fx.get("odds_a"),
             odds_o25=fx.get("odds_o25"),
             odds_u25=fx.get("odds_u25"),
+            ah_line=fx.get("ah_line"),
+            odds_ahh=fx.get("odds_ahh"),
+            odds_aha=fx.get("odds_aha"),
             match_date=fx.get("date"),
         )
         enriched_fixtures.append(
@@ -171,6 +174,9 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
                     "A": fx.get("odds_a"),
                     "O25": fx.get("odds_o25"),
                     "U25": fx.get("odds_u25"),
+                    "AH_LINE": fx.get("ah_line"),
+                    "AHH": fx.get("odds_ahh"),
+                    "AHA": fx.get("odds_aha"),
                 },
                 "analysis": an,
             }

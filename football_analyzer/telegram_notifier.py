@@ -72,6 +72,9 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
             odds_a=fx.get("odds_a"),
             odds_o25=fx.get("odds_o25"),
             odds_u25=fx.get("odds_u25"),
+            ah_line=fx.get("ah_line"),
+            odds_ahh=fx.get("odds_ahh"),
+            odds_aha=fx.get("odds_aha"),
             match_date=date_str,
         )
         items.append(

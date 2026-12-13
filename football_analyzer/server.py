@@ -64,6 +64,16 @@ def _parse_opt_float(val: str | None) -> float | None:
         return None
 
 
+def _parse_opt_line(val: str | None) -> float | None:
+    if val is None or val == "" or val == "AUTO":
+        return None
+    try:
+        f = float(val)
+        return round(f, 2) if -5.0 <= f <= 5.0 else None
+    except Exception:
+        return None
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "FootballAnalyzer/1.0"
 
@@ -232,6 +242,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 odds_a=fx.get("odds_a"),
                 odds_o25=fx.get("odds_o25"),
                 odds_u25=fx.get("odds_u25"),
+                ah_line=fx.get("ah_line"),
+                odds_ahh=fx.get("odds_ahh"),
+                odds_aha=fx.get("odds_aha"),
                 match_date=fx.get("date"),
             )
             best_bet = analysis["best_value_bet"]
@@ -252,6 +265,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "A": fx.get("odds_a"),
                         "O25": fx.get("odds_o25"),
                         "U25": fx.get("odds_u25"),
+                        "AH_LINE": fx.get("ah_line"),
+                        "AHH": fx.get("odds_ahh"),
+                        "AHA": fx.get("odds_aha"),
                     },
                     "analysis": analysis,
                 }
@@ -292,6 +308,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             odds_a=_parse_opt_float((qs.get("odds_a") or [None])[0]),
             odds_o25=_parse_opt_float((qs.get("odds_o25") or [None])[0]),
             odds_u25=_parse_opt_float((qs.get("odds_u25") or [None])[0]),
+            ah_line=_parse_opt_line((qs.get("ah_line") or [None])[0]),
+            odds_ahh=_parse_opt_float((qs.get("odds_ahh") or [None])[0]),
+            odds_aha=_parse_opt_float((qs.get("odds_aha") or [None])[0]),
         )
         self._send_json({"ok": True, "analysis": res})
 

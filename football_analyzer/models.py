@@ -59,6 +59,138 @@ def calc_kelly(prob: float, odds: float, fraction: float = 0.25, max_pct: float 
     return min(max_pct, full_kelly * fraction)
 
 
+_AH_ZH_LABELS = {
+    0.0: "平手 (0)",
+    -0.25: "讓平/半 (-0.25)",
+    0.25: "受讓平/半 (+0.25)",
+    -0.5: "讓半球 (-0.5)",
+    0.5: "受讓半球 (+0.5)",
+    -0.75: "讓半/一 (-0.75)",
+    0.75: "受讓半/一 (+0.75)",
+    -1.0: "讓一球 (-1)",
+    1.0: "受讓一球 (+1)",
+    -1.25: "讓一/球半 (-1.25)",
+    1.25: "受讓一/球半 (+1.25)",
+    -1.5: "讓球半 (-1.5)",
+    1.5: "受讓球半 (+1.5)",
+    -1.75: "讓球半/二 (-1.75)",
+    1.75: "受讓球半/二 (+1.75)",
+    -2.0: "讓兩球 (-2)",
+    2.0: "受讓兩球 (+2)",
+    -2.25: "讓兩/兩球半 (-2.25)",
+    2.25: "受讓兩/兩球半 (+2.25)",
+    -2.5: "讓兩球半 (-2.5)",
+    2.5: "受讓兩球半 (+2.5)",
+}
+
+
+def format_ah_zh(line: float) -> str:
+    """Format an Asian Handicap line into HK Cantonese label (e.g. -0.75 -> 讓半/一 (-0.75))."""
+    key = round(float(line) * 4.0) / 4.0
+    if abs(key) < 1e-6:
+        key = 0.0
+    if key in _AH_ZH_LABELS:
+        return _AH_ZH_LABELS[key]
+    return f"讓 {abs(key):g} ({key:+g})" if key < 0 else f"受讓 {abs(key):g} ({key:+g})"
+
+
+def ah_settle_profit(gd: int, line: float, odds: float) -> tuple[float, str]:
+    """Return (profit_per_1_unit, outcome_code) for exact quarter/half/whole AH line.
+
+    `gd` is goals_for - goals_against for the backed side, and `line` is that side's handicap.
+    Outcome codes: 'W' (Full Win), 'HW' (Half Win), 'P' (Push), 'HL' (Half Loss), 'L' (Full Loss).
+    """
+    q = round(float(line) * 4.0)
+    if q % 2 != 0:
+        h1 = (q - 1) / 4.0
+        h2 = (q + 1) / 4.0
+    else:
+        h1 = h2 = q / 4.0
+
+    def _half_res(h: float) -> float:
+        diff = gd + h
+        if diff > 1e-6:
+            return odds - 1.0
+        if diff < -1e-6:
+            return -1.0
+        return 0.0
+
+    r1 = _half_res(h1)
+    r2 = _half_res(h2)
+    prof = 0.5 * (r1 + r2)
+    if r1 > 0 and r2 > 0:
+        return prof, "W"
+    if (r1 > 0 and r2 == 0) or (r2 > 0 and r1 == 0):
+        return prof, "HW"
+    if r1 == 0 and r2 == 0:
+        return 0.0, "P"
+    if (r1 < 0 and r2 == 0) or (r2 < 0 and r1 == 0):
+        return prof, "HL"
+    return prof, "L"
+
+
+def eval_asian_handicap(
+    score_matrix: np.ndarray,
+    home_line: float,
+    side: str = "H",
+    odds: float | None = None,
+) -> dict[str, Any]:
+    """Evaluate exact Asian Handicap probabilities, fair odds, EV, and 1/4 Kelly from score matrix."""
+    eff_line = float(home_line) if side == "H" else -float(home_line)
+    p_w = p_hw = p_p = p_hl = p_l = 0.0
+    ev = 0.0
+    use_odds = float(odds) if (odds is not None and odds > 1.0) else 2.0
+
+    rows, cols = score_matrix.shape
+    for i in range(rows):
+        for j in range(cols):
+            p = float(score_matrix[i, j])
+            if p <= 0:
+                continue
+            gd = (i - j) if side == "H" else (j - i)
+            prof, code = ah_settle_profit(gd, eff_line, use_odds)
+            if code == "W":
+                p_w += p
+            elif code == "HW":
+                p_hw += p
+            elif code == "P":
+                p_p += p
+            elif code == "HL":
+                p_hl += p
+            else:
+                p_l += p
+            if odds is not None and odds > 1.0:
+                ev += p * prof
+
+    win_eq = p_w + 0.5 * p_hw
+    loss_eq = p_l + 0.5 * p_hl
+    active = win_eq + loss_eq
+    eff_prob = (win_eq / active) if active > 1e-6 else 0.5
+    fair_odds = (1.0 + loss_eq / win_eq) if win_eq > 1e-6 else 99.0
+
+    kelly_pct = 0.0
+    if odds is not None and odds > 1.0 and ev > 0:
+        full_k = ev / (odds - 1.0)
+        kelly_pct = min(
+            DEFAULT_SETTINGS["max_stake_pct"],
+            full_k * DEFAULT_SETTINGS["kelly_fraction"],
+        ) * 100.0
+
+    return {
+        "line": round(eff_line, 2),
+        "line_zh": format_ah_zh(eff_line),
+        "eff_prob": round(eff_prob, 4),
+        "fair_odds": round(fair_odds, 2),
+        "p_win": round(p_w, 4),
+        "p_half_win": round(p_hw, 4),
+        "p_push": round(p_p, 4),
+        "p_half_loss": round(p_hl, 4),
+        "p_loss": round(p_l, 4),
+        "ev": round(ev, 4) if (odds is not None and odds > 1.0) else None,
+        "kelly_pct": round(kelly_pct, 2),
+    }
+
+
 # ---------------------------------------------------------------------------
 # 1. Dynamic Elo Rating System
 # ---------------------------------------------------------------------------
@@ -299,6 +431,28 @@ class DixonColesPoisson:
         scores.sort(key=lambda x: x["prob"], reverse=True)
         heatmap = [[round(float(matrix[i, j]), 4) for j in range(6)] for i in range(6)]
 
+        # Build 5 balanced Asian Handicap reference lines around expected goal margin
+        raw_margin = -(lam_h - lam_a)
+        center_q = round(raw_margin * 4.0) / 4.0
+        center_q = _clamp(center_q, -2.0, 2.0)
+        candidate_lines = [round(center_q + step * 0.25, 2) for step in (-2, -1, 0, 1, 2)]
+        ah_table = []
+        for ln in candidate_lines:
+            eh = eval_asian_handicap(matrix, ln, side="H")
+            ea = eval_asian_handicap(matrix, ln, side="A")
+            ah_table.append(
+                {
+                    "home_line": ln,
+                    "home_line_zh": format_ah_zh(ln),
+                    "away_line_zh": format_ah_zh(-ln),
+                    "home_prob": eh["eff_prob"],
+                    "home_fair": eh["fair_odds"],
+                    "away_prob": ea["eff_prob"],
+                    "away_fair": ea["fair_odds"],
+                    "push_prob": eh["p_push"],
+                }
+            )
+
         return {
             "probs": {"H": p_h, "D": p_d, "A": p_a},
             "xg_home": round(lam_h, 2),
@@ -311,6 +465,9 @@ class DixonColesPoisson:
             "btts_no": round(1.0 - p_btts, 4),
             "top_scores": scores[:6],
             "score_matrix": heatmap,
+            "raw_matrix": matrix,
+            "ah_recommended_line": round(center_q, 2),
+            "ah_table": ah_table,
         }
 
 
@@ -778,6 +935,9 @@ class LeagueAnalyzer:
         odds_a: float | None = None,
         odds_o25: float | None = None,
         odds_u25: float | None = None,
+        ah_line: float | None = None,
+        odds_ahh: float | None = None,
+        odds_aha: float | None = None,
         match_date: str | None = None,
     ) -> dict[str, Any]:
         dt_ts = pd.to_datetime(match_date, errors="coerce") if match_date else pd.Timestamp.now()
@@ -847,6 +1007,33 @@ class LeagueAnalyzer:
                 }
             )
 
+        # Evaluate Asian Handicap (use provided bookmaker line, else recommended balanced line)
+        active_ah_line = ah_line if ah_line is not None else poisson_res["ah_recommended_line"]
+        raw_mat = poisson_res["raw_matrix"]
+        ah_h_eval = eval_asian_handicap(raw_mat, active_ah_line, side="H", odds=odds_ahh)
+        ah_a_eval = eval_asian_handicap(raw_mat, active_ah_line, side="A", odds=odds_aha)
+        fair_ah = devig_odds([odds_ahh, odds_aha])
+
+        for side_code, team_zh_lbl, ev_obj, book_o, fair_p in [
+            ("AH_H", f"讓球主 ({home_zh} {ah_h_eval['line_zh']})", ah_h_eval, odds_ahh, fair_ah[0]),
+            ("AH_A", f"讓球客 ({away_zh} {ah_a_eval['line_zh']})", ah_a_eval, odds_aha, fair_ah[1]),
+        ]:
+            markets.append(
+                {
+                    "market": "AH",
+                    "selection": side_code,
+                    "label": team_zh_lbl,
+                    "model_prob": ev_obj["eff_prob"],
+                    "fair_odds": ev_obj["fair_odds"],
+                    "book_odds": round(book_o, 2) if book_o else None,
+                    "implied_prob": round(fair_p, 4) if fair_p else None,
+                    "ev": ev_obj["ev"],
+                    "edge": round(ev_obj["eff_prob"] - fair_p, 4) if fair_p is not None else None,
+                    "kelly_pct": ev_obj["kelly_pct"],
+                    "ah_detail": ev_obj,
+                }
+            )
+
         value_bets = [m for m in markets if m["ev"] is not None and m["ev"] > 0]
         value_bets.sort(key=lambda x: x["ev"], reverse=True)
         best_bet = value_bets[0] if value_bets else None
@@ -896,6 +1083,15 @@ class LeagueAnalyzer:
                 "score_matrix": poisson_res["score_matrix"],
             },
             "markets": markets,
+            "asian_handicap": {
+                "line": active_ah_line,
+                "line_zh": format_ah_zh(active_ah_line),
+                "has_book_line": ah_line is not None,
+                "recommended_line": poisson_res["ah_recommended_line"],
+                "home_eval": ah_h_eval,
+                "away_eval": ah_a_eval,
+                "lines_table": poisson_res["ah_table"],
+            },
             "best_value_bet": best_bet,
             "top_pick": {
                 "selection": top_1x2_key,

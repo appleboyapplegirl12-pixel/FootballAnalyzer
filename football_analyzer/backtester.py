@@ -14,8 +14,10 @@ from models import (
     EloRatingSystem,
     MultinomialLogReg,
     TeamStateTracker,
+    ah_settle_profit,
     calc_kelly,
     devig_odds,
+    eval_asian_handicap,
 )
 
 
@@ -110,12 +112,18 @@ def run_walkforward_backtest(
             oa = getattr(row, "OddsA", np.nan)
             oo25 = getattr(row, "OddsO25", np.nan)
             ou25 = getattr(row, "OddsU25", np.nan)
+            ahl = getattr(row, "AHLine", np.nan)
+            oahh = getattr(row, "OddsAHH", np.nan)
+            oaha = getattr(row, "OddsAHA", np.nan)
 
             oh_v = float(oh) if pd.notna(oh) and oh > 1.0 else None
             od_v = float(od) if pd.notna(od) and od > 1.0 else None
             oa_v = float(oa) if pd.notna(oa) and oa > 1.0 else None
             oo25_v = float(oo25) if pd.notna(oo25) and oo25 > 1.0 else None
             ou25_v = float(ou25) if pd.notna(ou25) and ou25 > 1.0 else None
+            ahl_v = float(ahl) if pd.notna(ahl) and -5.0 <= float(ahl) <= 5.0 else None
+            oahh_v = float(oahh) if pd.notna(oahh) and oahh > 1.0 else None
+            oaha_v = float(oaha) if pd.notna(oaha) and oaha > 1.0 else None
 
             # Calibration benchmark vs de-vigged bookmaker odds
             if oh_v and od_v and oa_v and row.FTR in ("H", "D", "A"):
@@ -142,46 +150,64 @@ def run_walkforward_backtest(
                         book_correct += 1
                     eval_n += 1
 
-            # Build candidate bets for this match
-            candidates: list[tuple[str, str, float, float | None, bool]] = []
-            tot_goals = int(row.FTHG) + int(row.FTAG)
+            # Build candidate bets for this match: (mtype, sel, prob, odd, ev, profit_per_1u, outcome_code)
+            candidates: list[tuple[str, str, float, float, float, float, str]] = []
+            hg_i, ag_i = int(row.FTHG), int(row.FTAG)
+            tot_goals = hg_i + ag_i
+
             if market in ("1X2", "ALL"):
-                candidates.extend(
-                    [
-                        ("1X2", "H", ens["H"], oh_v, row.FTR == "H"),
-                        ("1X2", "D", ens["D"], od_v, row.FTR == "D"),
-                        ("1X2", "A", ens["A"], oa_v, row.FTR == "A"),
-                    ]
-                )
+                for sel, prob, odd, won in [
+                    ("H", ens["H"], oh_v, row.FTR == "H"),
+                    ("D", ens["D"], od_v, row.FTR == "D"),
+                    ("A", ens["A"], oa_v, row.FTR == "A"),
+                ]:
+                    if odd is not None and min_odds <= odd <= max_odds:
+                        ev = prob * odd - 1.0
+                        prof_1u = (odd - 1.0) if won else -1.0
+                        candidates.append(("1X2", sel, prob, odd, ev, prof_1u, "W" if won else "L"))
+
             if market in ("OU25", "ALL"):
-                candidates.extend(
-                    [
-                        ("OU25", "O25", poi_res["over_25"], oo25_v, tot_goals >= 3),
-                        ("OU25", "U25", poi_res["under_25"], ou25_v, tot_goals <= 2),
-                    ]
-                )
+                for sel, prob, odd, won in [
+                    ("O25", poi_res["over_25"], oo25_v, tot_goals >= 3),
+                    ("U25", poi_res["under_25"], ou25_v, tot_goals <= 2),
+                ]:
+                    if odd is not None and min_odds <= odd <= max_odds:
+                        ev = prob * odd - 1.0
+                        prof_1u = (odd - 1.0) if won else -1.0
+                        candidates.append(("OU25", sel, prob, odd, ev, prof_1u, "W" if won else "L"))
+
+            if market in ("AH", "ALL") and ahl_v is not None:
+                raw_mat = poi_res["raw_matrix"]
+                for side, sel_lbl, odd, gd_val, eff_ln in [
+                    ("H", f"主 {ahl_v:+g}", oahh_v, hg_i - ag_i, ahl_v),
+                    ("A", f"客 {-ahl_v:+g}", oaha_v, ag_i - hg_i, -ahl_v),
+                ]:
+                    if odd is not None and min_odds <= odd <= max_odds:
+                        ah_ev = eval_asian_handicap(raw_mat, ahl_v, side=side, odds=odd)
+                        ev = ah_ev["ev"]
+                        if ev is not None:
+                            prof_1u, out_code = ah_settle_profit(gd_val, eff_ln, odd)
+                            candidates.append(("AH", sel_lbl, ah_ev["eff_prob"], odd, ev, prof_1u, out_code))
 
             # Take at most the single best EV selection per match to avoid correlated bets
             best_cand = None
             best_ev = min_ev
-            for mtype, sel, prob, odd, won in candidates:
-                if odd is None or odd < min_odds or odd > max_odds:
-                    continue
-                ev = prob * odd - 1.0
-                if ev >= best_ev:
-                    best_ev = ev
-                    best_cand = (mtype, sel, prob, odd, won, ev)
+            for cand in candidates:
+                if cand[4] >= best_ev:
+                    best_ev = cand[4]
+                    best_cand = cand
 
             if best_cand is not None and bankroll > 0.5:
-                mtype, sel, prob, odd, won, ev = best_cand
+                mtype, sel, prob, odd, ev, prof_1u, out_code = best_cand
                 if staking == "kelly":
-                    frac = calc_kelly(prob, odd, fraction=kelly_fraction, max_pct=0.05)
+                    frac = min(0.05, max(0.0, (ev / (odd - 1.0)) * kelly_fraction))
                     stake = max(0.0, bankroll * frac)
                 else:
                     stake = 1.0  # flat 1 unit
 
                 if stake > 0:
-                    profit = stake * (odd - 1.0) if won else -stake
+                    profit = stake * prof_1u
+                    won_bool = profit > 0
                     bankroll += profit
                     total_staked += stake
                     total_profit += profit
@@ -199,14 +225,15 @@ def run_walkforward_backtest(
                             "season": season_str,
                             "home": row.HomeTeam,
                             "away": row.AwayTeam,
-                            "score": f"{int(row.FTHG)}-{int(row.FTAG)}",
+                            "score": f"{hg_i}-{ag_i}",
                             "market": mtype,
                             "selection": sel,
                             "model_prob": round(prob, 4),
                             "odds": round(odd, 2),
                             "ev": round(ev, 4),
                             "stake": round(stake, 2),
-                            "won": won,
+                            "won": won_bool,
+                            "outcome": out_code,
                             "profit": round(profit, 2),
                             "bankroll": round(bankroll, 2),
                         }
