@@ -34,11 +34,13 @@ def run_walkforward_backtest(
     season_filter: str = "ALL",
 ) -> dict[str, Any]:
     """Run strictly causal walk-forward backtest against real historical bookmaker odds."""
-    if df.empty or len(df) <= warmup_matches + 20:
+    eff_warmup = min(warmup_matches, max(30, len(df) // 4))
+    if df.empty or len(df) <= eff_warmup + 10:
         return {
             "ok": False,
-            "error": f"歷史比賽場數不足（目前 {len(df)} 場，至少需要 {warmup_matches + 20} 場）",
+            "error": f"歷史比賽場數不足（目前 {len(df)} 場，至少需要 {eff_warmup + 10} 場）",
         }
+    warmup_matches = eff_warmup
 
     df = df.sort_values(["Date", "HomeTeam"]).reset_index(drop=True)
     w = weights or dict(DEFAULT_MODEL_WEIGHTS)

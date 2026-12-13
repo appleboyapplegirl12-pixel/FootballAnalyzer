@@ -27,11 +27,10 @@ def _esc(text: Any) -> str:
     return html.escape(str(text or ""))
 
 
-def _collect_analyzed_fixtures(days_window: int = 4) -> list[dict[str, Any]]:
+def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
     raw_fixtures = load_fixtures()
     analyzers: dict[str, LeagueAnalyzer] = {}
     today_hkt = datetime.now(HKT).date()
-    cutoff = today_hkt + timedelta(days=days_window)
 
     items: list[dict[str, Any]] = []
     for fx in raw_fixtures:
@@ -39,6 +38,9 @@ def _collect_analyzed_fixtures(days_window: int = 4) -> list[dict[str, Any]]:
         if lg not in LEAGUES:
             continue
         date_str = fx.get("date", "")
+        # Give UEFA cups a slightly wider lookahead window (10 days) so upcoming matchdays appear
+        win = 10 if lg in ("UCL", "UEL") else days_window
+        cutoff = today_hkt + timedelta(days=win)
         try:
             fx_date = datetime.strptime(date_str[:10], "%Y-%m-%d").date()
             if fx_date < today_hkt or fx_date > cutoff:

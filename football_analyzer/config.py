@@ -18,6 +18,7 @@ LEAGUES = {
         "name_zh": "英超",
         "name_en": "Premier League",
         "country": "England",
+        "source_type": "fd_eu",
         "espn_slug": "eng.1",
     },
     "SP1": {
@@ -25,6 +26,7 @@ LEAGUES = {
         "name_zh": "西甲",
         "name_en": "La Liga",
         "country": "Spain",
+        "source_type": "fd_eu",
         "espn_slug": "esp.1",
     },
     "I1": {
@@ -32,6 +34,7 @@ LEAGUES = {
         "name_zh": "意甲",
         "name_en": "Serie A",
         "country": "Italy",
+        "source_type": "fd_eu",
         "espn_slug": "ita.1",
     },
     "D1": {
@@ -39,21 +42,33 @@ LEAGUES = {
         "name_zh": "德甲",
         "name_en": "Bundesliga",
         "country": "Germany",
+        "source_type": "fd_eu",
         "espn_slug": "ger.1",
     },
-    "F1": {
-        "code": "F1",
-        "name_zh": "法甲",
-        "name_en": "Ligue 1",
-        "country": "France",
-        "espn_slug": "fra.1",
+    "UCL": {
+        "code": "UCL",
+        "name_zh": "歐聯",
+        "name_en": "UEFA Champions League",
+        "country": "Europe",
+        "source_type": "espn_cup",
+        "espn_slug": "uefa.champions",
     },
-    "E1": {
-        "code": "E1",
-        "name_zh": "英冠",
-        "name_en": "Championship",
-        "country": "England",
-        "espn_slug": "eng.2",
+    "UEL": {
+        "code": "UEL",
+        "name_zh": "歐霸",
+        "name_en": "UEFA Europa League",
+        "country": "Europe",
+        "source_type": "espn_cup",
+        "espn_slug": "uefa.europa",
+    },
+    "J1": {
+        "code": "J1",
+        "name_zh": "日職",
+        "name_en": "J1 League",
+        "country": "Japan",
+        "source_type": "fd_new",
+        "fd_new_code": "JPN",
+        "espn_slug": "jpn.1",
     },
 }
 
@@ -61,7 +76,6 @@ LEAGUES = {
 def get_recent_seasons(count: int = 3, ref_date: datetime | None = None) -> list[str]:
     """Return recent European football season codes like ['2627', '2526', '2425']."""
     now = ref_date or datetime.now()
-    # European seasons start around August
     start_year = now.year if now.month >= 8 else now.year - 1
     seasons = []
     for i in range(count):
@@ -87,7 +101,7 @@ DEFAULT_SETTINGS = {
     "dixon_coles_rho": -0.06,
 }
 
-# Normalization map from ESPN / external team names -> football-data.co.uk canonical names
+# Normalization map from ESPN / external team names -> canonical dataset names
 TEAM_NAME_ALIASES = {
     # Premier League
     "manchester united": "Man United",
@@ -196,51 +210,33 @@ TEAM_NAME_ALIASES = {
     "1. fc köln": "FC Koln",
     "fc koln": "FC Koln",
     "hamburger sv": "Hamburg",
-    # Ligue 1
-    "paris saint-germain": "Paris SG",
-    "paris saint germain": "Paris SG",
-    "psg": "Paris SG",
-    "olympique de marseille": "Marseille",
-    "olympique marseille": "Marseille",
-    "olympique lyonnais": "Lyon",
-    "as monaco": "Monaco",
-    "lille osc": "Lille",
-    "losc lille": "Lille",
-    "ogc nice": "Nice",
-    "rc lens": "Lens",
-    "stade rennais": "Rennes",
-    "stade brestois 29": "Brest",
-    "stade brestois": "Brest",
-    "stade de reims": "Reims",
-    "rc strasbourg alsace": "Strasbourg",
-    "rc strasbourg": "Strasbourg",
-    "fc nantes": "Nantes",
-    "toulouse fc": "Toulouse",
-    "montpellier hsc": "Montpellier",
-    "aj auxerre": "Auxerre",
-    "angers sco": "Angers",
-    "le havre ac": "Le Havre",
-    "as saint-etienne": "St Etienne",
-    "saint-étienne": "St Etienne",
-    # Championship
-    "west bromwich albion": "West Brom",
-    "queens park rangers": "QPR",
-    "sheffield wednesday": "Sheffield Weds",
-    "blackburn rovers": "Blackburn",
-    "bristol city": "Bristol City",
-    "cardiff city": "Cardiff",
-    "coventry city": "Coventry",
-    "derby county": "Derby",
-    "hull city": "Hull",
-    "middlesbrough fc": "Middlesbrough",
-    "millwall fc": "Millwall",
-    "norwich city": "Norwich",
-    "oxford united": "Oxford",
-    "plymouth argyle": "Plymouth",
-    "portsmouth fc": "Portsmouth",
-    "preston north end": "Preston",
-    "stoke city": "Stoke",
-    "swansea city": "Swansea",
-    "watford fc": "Watford",
-    "burnley fc": "Burnley",
+    # J1 League (ESPN -> football-data.co.uk/new/JPN.csv)
+    "yokohama f. marinos": "Yokohama F. Marinos",
+    "yokohama f marinos": "Yokohama F. Marinos",
+    "urawa red diamonds": "Urawa Reds",
+    "urawa reds": "Urawa Reds",
+    "kashima antlers": "Kashima Antlers",
+    "kawasaki frontale": "Kawasaki Frontale",
+    "vissel kobe": "Vissel Kobe",
+    "sanfrecce hiroshima": "Sanfrecce Hiroshima",
+    "fc tokyo": "FC Tokyo",
+    "cerezo osaka": "Cerezo Osaka",
+    "gamba osaka": "Gamba Osaka",
+    "nagoya grampus": "Nagoya Grampus",
+    "kashiwa reysol": "Kashiwa Reysol",
+    "avispa fukuoka": "Avispa Fukuoka",
+    "kyoto sanga fc": "Kyoto",
+    "kyoto sanga": "Kyoto",
+    "albirex niigata": "Albirex Niigata",
+    "shonan bellmare": "Shonan Bellmare",
+    "tokyo verdy": "Tokyo Verdy",
+    "fc machida zelvia": "Machida",
+    "machida zelvia": "Machida",
+    "jubilo iwata": "Jubilo Iwata",
+    "hokkaido consadole sapporo": "Sapporo",
+    "consadole sapporo": "Sapporo",
+    "sagan tosu": "Sagan Tosu",
+    "shimizu s-pulse": "Shimizu S-Pulse",
+    "yokohama fc": "Yokohama FC",
+    "fagiano okayama": "Okayama",
 }
