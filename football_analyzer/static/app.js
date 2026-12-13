@@ -1022,7 +1022,14 @@ function updateBacktestSeasons() {
   const seasons = info?.seasons || [];
   sel.innerHTML =
     `<option value="ALL">全部已載入賽季 (${seasons.join(", ") || "-"})</option>` +
-    seasons.map((s) => `<option value="${esc(s)}">20${s.slice(0, 2)}-20${s.slice(2)} 賽季 (${esc(s)})</option>`).join("");
+    seasons
+      .map((s) => {
+        const label = s.includes("/") || (s.length === 4 && s.startsWith("20"))
+          ? `${s} 賽季`
+          : `20${s.slice(0, 2)}-20${s.slice(2)} 賽季 (${s})`;
+        return `<option value="${esc(s)}">${esc(label)}</option>`;
+      })
+      .join("");
 }
 
 async function runBacktest() {
@@ -1073,7 +1080,7 @@ async function runBacktest() {
 
 function buildEquitySvg(curve, initialBankroll) {
   if (!curve || curve.length < 2) {
-    return `<div class="empty-state">符合條件嘅下注場次少於 2 場，無法繪製資金曲線。</div>`;
+    return `<div class="empty-state">符合條件嘅歷史下注場次少於 2 場（例如歐聯／歐霸免費歷史數據暫不含歷史莊家賠率，或可調低 EV% 門檻）。但模型仍已訓練完成，可喺「自訂對戰」手動輸入馬會賠率即時算 EV！</div>`;
   }
   const W = 900, H = 250, padL = 54, padR = 20, padT = 18, padB = 30;
   const vals = [initialBankroll, ...curve.map((c) => c.bankroll)];

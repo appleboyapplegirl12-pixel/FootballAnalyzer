@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=2" />
+  <link rel="stylesheet" href="static/styles.css?v=3" />
 </head>
 <body>
   <header class="topbar">
@@ -43,7 +43,7 @@
         <div class="kpi-card">
           <div class="kpi-label">已載入歷史場次</div>
           <div id="kpi-total-matches" class="kpi-value">-</div>
-          <div id="kpi-leagues-ready" class="kpi-sub">五大聯賽 ＋ 英冠</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">英超・西甲・意甲・德甲・歐聯・歐霸・日職</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">即將開賽場次</div>
@@ -66,13 +66,14 @@
         <div class="field">
           <label>聯賽</label>
           <select id="filter-league" onchange="loadFixtures()">
-            <option value="ALL">全部聯賽</option>
+            <option value="ALL">全部賽事</option>
             <option value="E0">英超 (Premier League)</option>
             <option value="SP1">西甲 (La Liga)</option>
             <option value="I1">意甲 (Serie A)</option>
             <option value="D1">德甲 (Bundesliga)</option>
-            <option value="F1">法甲 (Ligue 1)</option>
-            <option value="E1">英冠 (Championship)</option>
+            <option value="UCL">歐聯 (Champions League)</option>
+            <option value="UEL">歐霸 (Europa League)</option>
+            <option value="J1">日職 (J1 League)</option>
           </select>
         </div>
         <div class="field">
@@ -114,8 +115,9 @@
               <option value="SP1">西甲 (SP1)</option>
               <option value="I1">意甲 (I1)</option>
               <option value="D1">德甲 (D1)</option>
-              <option value="F1">法甲 (F1)</option>
-              <option value="E1">英冠 (E1)</option>
+              <option value="UCL">歐聯 (UCL)</option>
+              <option value="UEL">歐霸 (UEL)</option>
+              <option value="J1">日職 (J1)</option>
             </select>
           </div>
           <div class="field" style="min-width:170px;">
@@ -172,8 +174,9 @@
             <option value="SP1">西甲 (La Liga)</option>
             <option value="I1">意甲 (Serie A)</option>
             <option value="D1">德甲 (Bundesliga)</option>
-            <option value="F1">法甲 (Ligue 1)</option>
-            <option value="E1">英冠 (Championship)</option>
+            <option value="UCL">歐聯 (Champions League)</option>
+            <option value="UEL">歐霸 (Europa League)</option>
+            <option value="J1">日職 (J1 League)</option>
           </select>
         </div>
         <div class="text-muted" style="font-size:12px; padding-bottom:6px;">
@@ -217,8 +220,9 @@
             <option value="SP1">西甲 (SP1)</option>
             <option value="I1">意甲 (I1)</option>
             <option value="D1">德甲 (D1)</option>
-            <option value="F1">法甲 (F1)</option>
-            <option value="E1">英冠 (E1)</option>
+            <option value="UCL">歐聯 (UCL)</option>
+            <option value="UEL">歐霸 (UEL)</option>
+            <option value="J1">日職 (J1)</option>
           </select>
         </div>
         <div class="field">
@@ -269,6 +273,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=2"></script>
+  <script src="static/app.js?v=3"></script>
 </body>
 </html>
