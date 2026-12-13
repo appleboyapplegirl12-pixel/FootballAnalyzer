@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=5" />
+  <link rel="stylesheet" href="static/styles.css?v=6" />
 </head>
 <body>
   <header class="topbar">
@@ -144,12 +144,28 @@
             <label>客勝賠率</label>
             <input id="an-odd-a" type="number" step="0.01" min="1.01" placeholder="3.30" />
           </div>
+          <div class="field" style="min-width:110px;">
+            <label>大小球盤口線</label>
+            <select id="an-ou-line">
+              <option value="1.5">1.5 球</option>
+              <option value="1.75">1.5/2 球</option>
+              <option value="2.0">2 球 (走盤)</option>
+              <option value="2.25">2/2.5 球</option>
+              <option value="2.5" selected>2.5 球 (預設)</option>
+              <option value="2.75">2.5/3 球</option>
+              <option value="3.0">3 球 (走盤)</option>
+              <option value="3.25">3/3.5 球</option>
+              <option value="3.5">3.5 球</option>
+              <option value="3.75">3.5/4 球</option>
+              <option value="4.0">4 球 (走盤)</option>
+            </select>
+          </div>
           <div class="field" style="min-width:85px; width:90px;">
-            <label>大 2.5 賠率</label>
+            <label>大球賠率</label>
             <input id="an-odd-o25" type="number" step="0.01" min="1.01" placeholder="1.85" />
           </div>
           <div class="field" style="min-width:85px; width:90px;">
-            <label>細 2.5 賠率</label>
+            <label>細球賠率</label>
             <input id="an-odd-u25" type="number" step="0.01" min="1.01" placeholder="1.95" />
           </div>
           <div class="field" style="min-width:145px;">
@@ -182,6 +198,30 @@
           <div class="field" style="min-width:85px; width:95px;">
             <label>客受讓賠率</label>
             <input id="an-odd-aha" type="number" step="0.01" min="1.01" placeholder="1.92" />
+          </div>
+          <div class="field" style="min-width:125px;">
+            <label>角球盤口 (四大聯賽)</label>
+            <select id="an-corner-line">
+              <option value="AUTO">自動推薦線</option>
+              <option value="7.5">7.5 角</option>
+              <option value="8.5">8.5 角</option>
+              <option value="9.0">9 角 (走盤)</option>
+              <option value="9.5">9.5 角</option>
+              <option value="10.0">10 角 (走盤)</option>
+              <option value="10.5">10.5 角</option>
+              <option value="11.0">11 角 (走盤)</option>
+              <option value="11.5">11.5 角</option>
+              <option value="12.5">12.5 角</option>
+              <option value="13.5">13.5 角</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>大角賠率</label>
+            <input id="an-odd-co" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>細角賠率</label>
+            <input id="an-odd-cu" type="number" step="0.01" min="1.01" placeholder="1.90" />
           </div>
           <div class="field" style="min-width:110px;">
             <label>&nbsp;</label>
@@ -233,6 +273,8 @@
                 <th onclick="sortRankings('away_ppg')">客場均分</th>
                 <th onclick="sortRankings('o25_rate10')">近10大2.5%</th>
                 <th onclick="sortRankings('btts_rate10')">近10雙進%</th>
+                <th onclick="sortRankings('cf5')">近5角(博/失)</th>
+                <th onclick="sortRankings('co95_rate10')">近10大9.5角%</th>
               </tr>
             </thead>
             <tbody id="rankings-tbody"></tbody>
@@ -305,6 +347,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=5"></script>
+  <script src="static/app.js?v=6"></script>
 </body>
 </html>

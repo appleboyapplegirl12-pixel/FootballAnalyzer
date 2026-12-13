@@ -297,19 +297,204 @@ function buildAhLinesTableJS(scoreMatrix, xgHome, xgAway) {
   return { centerQ, table };
 }
 
-function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine = null, oddsAHH = null, oddsAHA = null) {
+function formatOuZh(line) {
+  const q = Math.round(Number(line) * 4);
+  if (q % 2 !== 0) {
+    return `${(q - 1) / 4}/${(q + 1) / 4}`;
+  }
+  return String(q / 4);
+}
+
+function ouSettleProfitJS(total, line, side, odds) {
+  const q = Math.round(Number(line) * 4);
+  const l1 = q % 2 !== 0 ? (q - 1) / 4 : q / 4;
+  const l2 = q % 2 !== 0 ? (q + 1) / 4 : q / 4;
+  const halfRes = (ln) => {
+    const diff = side === "O" ? (total - ln) : (ln - total);
+    if (diff > 1e-6) return odds - 1.0;
+    if (diff < -1e-6) return -1.0;
+    return 0.0;
+  };
+  const r1 = halfRes(l1);
+  const r2 = halfRes(l2);
+  const prof = 0.5 * (r1 + r2);
+  let code = "L";
+  if (r1 > 0 && r2 > 0) code = "W";
+  else if ((r1 > 0 && r2 === 0) || (r2 > 0 && r1 === 0)) code = "HW";
+  else if (r1 === 0 && r2 === 0) code = "P";
+  else if ((r1 < 0 && r2 === 0) || (r2 < 0 && r1 === 0)) code = "HL";
+  return { prof, code };
+}
+
+function evalOverUnderJS(scoreMatrix, line, side = "O", odds = null) {
+  let pW = 0, pHW = 0, pP = 0, pHL = 0, pL = 0, ev = 0, totP = 0;
+  const useOdds = odds && odds > 1.0 ? Number(odds) : 2.0;
+
+  for (let i = 0; i < scoreMatrix.length; i++) {
+    for (let j = 0; j < scoreMatrix[i].length; j++) {
+      const p = Number(scoreMatrix[i][j]) || 0;
+      if (p <= 0) continue;
+      totP += p;
+      const { prof, code } = ouSettleProfitJS(i + j, line, side, useOdds);
+      if (code === "W") pW += p;
+      else if (code === "HW") pHW += p;
+      else if (code === "P") pP += p;
+      else if (code === "HL") pHL += p;
+      else pL += p;
+      if (odds && odds > 1.0) ev += p * prof;
+    }
+  }
+  const scale = totP > 0 ? 1.0 / totP : 1.0;
+  pW *= scale; pHW *= scale; pP *= scale; pHL *= scale; pL *= scale; ev *= scale;
+
+  const winEq = pW + 0.5 * pHW;
+  const lossEq = pL + 0.5 * pHL;
+  const active = winEq + lossEq;
+  const effProb = active > 1e-6 ? winEq / active : 0.5;
+  const fairOdds = winEq > 1e-6 ? 1.0 + lossEq / winEq : 99.0;
+  const kellyPct = odds && odds > 1.0 && ev > 0
+    ? Math.min(0.05, (ev / (odds - 1.0)) * 0.25) * 100.0
+    : 0;
+
+  return {
+    line: Math.round(Number(line) * 4) / 4,
+    line_zh: formatOuZh(line),
+    eff_prob: Number(effProb.toFixed(4)),
+    fair_odds: Number(fairOdds.toFixed(2)),
+    p_win: Number(pW.toFixed(4)),
+    p_half_win: Number(pHW.toFixed(4)),
+    p_push: Number(pP.toFixed(4)),
+    p_half_loss: Number(pHL.toFixed(4)),
+    p_loss: Number(pL.toFixed(4)),
+    ev: odds && odds > 1.0 ? Number(ev.toFixed(4)) : null,
+    kelly_pct: Number(kellyPct.toFixed(2)),
+  };
+}
+
+function buildOuTableJS(scoreMatrix) {
+  return [1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5].map((gl) => {
+    const eo = evalOverUnderJS(scoreMatrix, gl, "O");
+    const eu = evalOverUnderJS(scoreMatrix, gl, "U");
+    return {
+      line: gl,
+      line_zh: formatOuZh(gl),
+      over_prob: eo.eff_prob,
+      over_fair: eo.fair_odds,
+      under_prob: eu.eff_prob,
+      under_fair: eu.fair_odds,
+      push_prob: eo.p_push,
+    };
+  });
+}
+
+function logGamma(z) {
+  // Lanczos approximation for Negative Binomial PMF
+  const g = 7;
+  const p = [
+    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059, 12.507343278686905,
+    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+  ];
+  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+  z -= 1;
+  let x = p[0];
+  for (let i = 1; i < g + 2; i++) x += p[i] / (z + i);
+  const t = z + g + 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+function negbinPmfJS(k, mean, r = 12.0) {
+  const mu = Math.max(0.2, mean);
+  const p = r / (r + mu);
+  const lc = logGamma(k + r) - logGamma(r) - logGamma(k + 1);
+  return Math.exp(lc + r * Math.log(p) + k * Math.log(1 - p));
+}
+
+function predictCornersJS(league, home, away, cornerLine = null, oddsCO = null, oddsCU = null) {
+  const model = STATIC_SNAPSHOT?.sim_models?.[league];
+  if (!model || !model.corners_available || !model.teams?.[home] || !model.teams?.[away]) {
+    return null;
+  }
+  const ht = model.teams[home];
+  const at = model.teams[away];
+  const r = model.corner_r || 12.0;
+  const muH = clamp(model.avg_home_corners * (ht.cf || 1.0) * (at.ca || 1.0), 2.0, 11.0);
+  const muA = clamp(model.avg_away_corners * (at.cf || 1.0) * (ht.ca || 1.0), 1.5, 10.0);
+  const muTot = muH + muA;
+
+  const maxC = 18;
+  const ph = [];
+  const pa = [];
+  let sh = 0, sa = 0;
+  for (let k = 0; k <= maxC; k++) {
+    const vh = negbinPmfJS(k, muH, r);
+    const va = negbinPmfJS(k, muA, r);
+    ph.push(vh); pa.push(va);
+    sh += vh; sa += va;
+  }
+  const mat = Array.from({ length: maxC + 1 }, () => Array(maxC + 1).fill(0));
+  let pHomeMore = 0, pTie = 0, pAwayMore = 0;
+  for (let i = 0; i <= maxC; i++) {
+    for (let j = 0; j <= maxC; j++) {
+      const p = (ph[i] / sh) * (pa[j] / sa);
+      mat[i][j] = p;
+      if (i > j) pHomeMore += p;
+      else if (i === j) pTie += p;
+      else pAwayMore += p;
+    }
+  }
+
+  const linesTable = [7.5, 8.5, 9.5, 10.5, 11.5, 12.5].map((ln) => {
+    const eo = evalOverUnderJS(mat, ln, "O");
+    const eu = evalOverUnderJS(mat, ln, "U");
+    return {
+      line: ln,
+      line_zh: formatOuZh(ln),
+      over_prob: eo.eff_prob,
+      over_fair: eo.fair_odds,
+      under_prob: eu.eff_prob,
+      under_fair: eu.fair_odds,
+    };
+  });
+
+  const recLine = clamp(Math.round(muTot - 0.5) + 0.5, 7.5, 13.5);
+  const activeLine = cornerLine !== null ? Number(cornerLine) : recLine;
+  const overEval = evalOverUnderJS(mat, activeLine, "O", oddsCO);
+  const underEval = evalOverUnderJS(mat, activeLine, "U", oddsCU);
+
+  return {
+    available: true,
+    exp_home: Number(muH.toFixed(2)),
+    exp_away: Number(muA.toFixed(2)),
+    exp_total: Number(muTot.toFixed(2)),
+    home_more: Number(pHomeMore.toFixed(4)),
+    tie: Number(pTie.toFixed(4)),
+    away_more: Number(pAwayMore.toFixed(4)),
+    line: activeLine,
+    line_zh: formatOuZh(activeLine),
+    recommended_line: recLine,
+    over_eval: overEval,
+    under_eval: underEval,
+    lines_table: linesTable,
+  };
+}
+
+function rebuildMarketsAndEV(
+  baseAnalysis, oddsH, oddsD, oddsA, oddsO, oddsU,
+  ouLine = 2.5, ahLine = null, oddsAHH = null, oddsAHA = null,
+  cornerLine = null, oddsCO = null, oddsCU = null
+) {
   const an = JSON.parse(JSON.stringify(baseAnalysis));
   const ens = an.ensemble;
   const g = an.goals;
+  const mat = g.score_matrix || [];
   const fair1x2 = devigOdds([oddsH, oddsD, oddsA]);
-  const fairOU = devigOdds([oddsO25, oddsU25]);
+  const fairOU = devigOdds([oddsO, oddsU]);
 
   const defs = [
     ["1X2", "H", `主勝 (${zhTeam(an.home_team)})`, ens.H, oddsH, fair1x2[0]],
     ["1X2", "D", "和局 (Draw)", ens.D, oddsD, fair1x2[1]],
     ["1X2", "A", `客勝 (${zhTeam(an.away_team)})`, ens.A, oddsA, fair1x2[2]],
-    ["OU25", "O25", "大球 > 2.5", g.over_25, oddsO25, fairOU[0]],
-    ["OU25", "U25", "小球 < 2.5", g.under_25, oddsU25, fairOU[1]],
   ];
 
   an.markets = defs.map(([mtype, code, label, prob, odd, fairP]) => {
@@ -330,8 +515,32 @@ function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25
     };
   });
 
+  // Flexible Over/Under Goals (supports 1.5 to 4.0 every 0.25)
+  const activeOuLine = ouLine !== null ? Number(ouLine) : 2.5;
+  const ouO = evalOverUnderJS(mat, activeOuLine, "O", oddsO);
+  const ouU = evalOverUnderJS(mat, activeOuLine, "U", oddsU);
+  const ouLbl = formatOuZh(activeOuLine);
+  for (const [code, label, evObj, bookO, fairP] of [
+    ["O_GL", `大球 > ${ouLbl}`, ouO, oddsO, fairOU[0]],
+    ["U_GL", `小球 < ${ouLbl}`, ouU, oddsU, fairOU[1]],
+  ]) {
+    an.markets.push({
+      market: "OU",
+      selection: code,
+      label,
+      model_prob: evObj.eff_prob,
+      fair_odds: evObj.fair_odds,
+      book_odds: bookO ? Number(bookO.toFixed(2)) : null,
+      implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+      ev: evObj.ev,
+      edge: fairP !== null ? Number((evObj.eff_prob - fairP).toFixed(4)) : null,
+      kelly_pct: evObj.kelly_pct,
+    });
+  }
+  an.goals.ou_line = activeOuLine;
+  an.goals.ou_table = buildOuTableJS(mat);
+
   // Asian Handicap markets from 6x6 score matrix
-  const mat = g.score_matrix || [];
   const { centerQ, table } = buildAhLinesTableJS(mat, g.xg_home, g.xg_away);
   const activeLine = ahLine !== null ? ahLine : (an.asian_handicap?.line ?? centerQ);
   const ahH = evalAsianHandicapJS(mat, activeLine, "H", oddsAHH);
@@ -367,17 +576,48 @@ function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25
     lines_table: table,
   };
 
+  // Corners simulation (Big 4 European leagues)
+  const cornerRes = predictCornersJS(an.league, an.home_team, an.away_team, cornerLine, oddsCO, oddsCU);
+  an.corners = cornerRes || an.corners || null;
+  if (an.corners && an.corners.available && (oddsCO || oddsCU)) {
+    const fairC = devigOdds([oddsCO, oddsCU]);
+    for (const [code, label, evObj, bookO, fairP] of [
+      ["C_O", `角球大 > ${an.corners.line_zh}`, an.corners.over_eval, oddsCO, fairC[0]],
+      ["C_U", `角球細 < ${an.corners.line_zh}`, an.corners.under_eval, oddsCU, fairC[1]],
+    ]) {
+      an.markets.push({
+        market: "CORNER",
+        selection: code,
+        label,
+        model_prob: evObj.eff_prob,
+        fair_odds: evObj.fair_odds,
+        book_odds: bookO ? Number(bookO.toFixed(2)) : null,
+        implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+        ev: evObj.ev,
+        edge: fairP !== null ? Number((evObj.eff_prob - fairP).toFixed(4)) : null,
+        kelly_pct: evObj.kelly_pct,
+      });
+    }
+  }
+
   const vbs = an.markets.filter((m) => m.ev !== null && m.ev > 0).sort((a, b) => b.ev - a.ev);
   an.best_value_bet = vbs[0] || null;
   return an;
 }
 
-function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine = null, oddsAHH = null, oddsAHA = null) {
+function simulateStaticMatch(
+  league, home, away, oddsH, oddsD, oddsA, oddsO, oddsU,
+  ouLine = 2.5, ahLine = null, oddsAHH = null, oddsAHA = null,
+  cornerLine = null, oddsCO = null, oddsCU = null
+) {
   const existing = (STATIC_SNAPSHOT.fixtures || []).find(
     (f) => f.league === league && f.analysis.home_team === home && f.analysis.away_team === away
   );
   if (existing) {
-    return rebuildMarketsAndEV(existing.analysis, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine, oddsAHH, oddsAHA);
+    return rebuildMarketsAndEV(
+      existing.analysis, oddsH, oddsD, oddsA, oddsO, oddsU,
+      ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU
+    );
   }
 
   // 2. Otherwise compute Dixon-Coles Poisson + Elo + Rules locally in JS using exported league params
@@ -493,7 +733,10 @@ function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, o
     away_stats: at,
     h2h,
   };
-  return rebuildMarketsAndEV(base, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine, oddsAHH, oddsAHA);
+  return rebuildMarketsAndEV(
+    base, oddsH, oddsD, oddsA, oddsO, oddsU,
+    ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU
+  );
 }
 
 /* ---------------- Status & Data Refresh ---------------- */
@@ -732,8 +975,8 @@ function renderFixtureCard(item, idx) {
           <div class="fx-metric-val">${pct(goals.over_25, 0)} / ${pct(goals.btts_yes, 0)}</div>
         </div>
         <div>
-          <div class="fx-metric-lbl">最可能波膽</div>
-          <div class="fx-metric-val">${goals.top_scores[0]?.score || "-"} (${pct(goals.top_scores[0]?.prob, 0)})</div>
+          <div class="fx-metric-lbl">${an.corners?.available ? "預期角球" : "最可能波膽"}</div>
+          <div class="fx-metric-val">${an.corners?.available ? `${an.corners.exp_total} (${an.corners.exp_home}-${an.corners.exp_away})` : `${goals.top_scores[0]?.score || "-"} (${pct(goals.top_scores[0]?.prob, 0)})`}</div>
         </div>
       </div>
 
@@ -759,13 +1002,14 @@ async function openFixtureByIdx(idx) {
   document.getElementById("an-odd-h").value = item.odds?.H || "";
   document.getElementById("an-odd-d").value = item.odds?.D || "";
   document.getElementById("an-odd-a").value = item.odds?.A || "";
+  const ouSel = document.getElementById("an-ou-line");
+  if (ouSel) ouSel.value = "2.5";
   document.getElementById("an-odd-o25").value = item.odds?.O25 || "";
   document.getElementById("an-odd-u25").value = item.odds?.U25 || "";
   const ahSel = document.getElementById("an-ah-line");
   if (ahSel) {
     const ln = item.odds?.AH_LINE;
     if (ln !== null && ln !== undefined) {
-      const strVal = Number(ln).toFixed(ln % 1 === 0 ? 1 : 2).replace(/(\.\d*?)0+$/, "$1");
       const optExists = Array.from(ahSel.options).some((o) => Number(o.value) === Number(ln));
       ahSel.value = optExists ? Array.from(ahSel.options).find((o) => Number(o.value) === Number(ln)).value : "AUTO";
     } else {
@@ -774,6 +1018,12 @@ async function openFixtureByIdx(idx) {
   }
   document.getElementById("an-odd-ahh").value = item.odds?.AHH || "";
   document.getElementById("an-odd-aha").value = item.odds?.AHA || "";
+  const cSel = document.getElementById("an-corner-line");
+  if (cSel) cSel.value = "AUTO";
+  const cO = document.getElementById("an-odd-co");
+  const cU = document.getElementById("an-odd-cu");
+  if (cO) cO.value = "";
+  if (cU) cU.value = "";
   await runMatchAnalysis();
 }
 
@@ -834,6 +1084,10 @@ async function runMatchAnalysis() {
       return;
     }
 
+    const ouLineVal = Number(document.getElementById("an-ou-line")?.value || "2.5");
+    const cLineRaw = document.getElementById("an-corner-line")?.value || "AUTO";
+    const cLineVal = cLineRaw === "AUTO" ? null : Number(cLineRaw);
+
     if (STATIC_SNAPSHOT) {
       const an = simulateStaticMatch(
         league,
@@ -844,9 +1098,13 @@ async function runMatchAnalysis() {
         parseOptOdd(document.getElementById("an-odd-a").value),
         parseOptOdd(document.getElementById("an-odd-o25").value),
         parseOptOdd(document.getElementById("an-odd-u25").value),
+        ouLineVal,
         parseOptLine(document.getElementById("an-ah-line")?.value),
         parseOptOdd(document.getElementById("an-odd-ahh")?.value),
-        parseOptOdd(document.getElementById("an-odd-aha")?.value)
+        parseOptOdd(document.getElementById("an-odd-aha")?.value),
+        cLineVal,
+        parseOptOdd(document.getElementById("an-odd-co")?.value),
+        parseOptOdd(document.getElementById("an-odd-cu")?.value)
       );
       if (!an) {
         out.innerHTML = `<div class="card empty-state">找不到 ${esc(home)} vs ${esc(away)} 嘅模型參數（可能係非現役球隊）。</div>`;
@@ -866,11 +1124,15 @@ async function runMatchAnalysis() {
       odds_h: document.getElementById("an-odd-h").value,
       odds_d: document.getElementById("an-odd-d").value,
       odds_a: document.getElementById("an-odd-a").value,
+      ou_line: String(ouLineVal),
       odds_o25: document.getElementById("an-odd-o25").value,
       odds_u25: document.getElementById("an-odd-u25").value,
       ah_line: document.getElementById("an-ah-line")?.value || "AUTO",
       odds_ahh: document.getElementById("an-odd-ahh")?.value || "",
       odds_aha: document.getElementById("an-odd-aha")?.value || "",
+      corner_line: cLineRaw,
+      odds_co: document.getElementById("an-odd-co")?.value || "",
+      odds_cu: document.getElementById("an-odd-cu")?.value || "",
     });
 
     out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
@@ -1067,7 +1329,7 @@ function renderDetailedAnalysis(an) {
     </div>
 
     <div class="card">
-      <div class="card-title">💰 全盤口價值分析 (1X2 / 大小球 / 亞洲讓球盤 &amp; 1/4 凱利)</div>
+      <div class="card-title">💰 全盤口價值分析 (1X2 / 大小球 / 亞洲讓球盤 / 角球 &amp; 1/4 凱利)</div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -1084,6 +1346,86 @@ function renderDetailedAnalysis(an) {
           <tbody>${mktRows}</tbody>
         </table>
       </div>
+    </div>
+
+    <div class="two-col">
+      ${
+        g.ou_table && g.ou_table.length
+          ? `<div class="card">
+              <div class="card-title">⚽ 馬會全線口大小球公平賠率表（1.5 ～ 3.5 球）</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>球盤線</th><th>大球勝率</th><th>大球公平賠</th><th>走盤率</th><th>細球勝率</th><th>細球公平賠</th></tr>
+                  </thead>
+                  <tbody>
+                    ${g.ou_table
+                      .map(
+                        (r) => `<tr ${Math.abs(r.line - (g.ou_line || 2.5)) < 0.01 ? 'style="background:rgba(56,189,248,0.1);"' : ""}>
+                          <td><b>${esc(r.line_zh)} 球</b></td>
+                          <td class="text-pos">${pct(r.over_prob)}</td>
+                          <td><b>${r.over_fair.toFixed(2)}</b></td>
+                          <td class="text-muted">${pct(r.push_prob)}</td>
+                          <td style="color:#38bdf8; font-weight:700;">${pct(r.under_prob)}</td>
+                          <td><b>${r.under_fair.toFixed(2)}</b></td>
+                        </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        an.corners && an.corners.available
+          ? `<div class="card">
+              <div class="card-title">🚩 角球專項預測（預期總角球 ${an.corners.exp_total} 個）</div>
+              <div class="fx-metrics" style="margin-bottom:12px;">
+                <div>
+                  <div class="fx-metric-lbl">${esc(zhTeam(an.home_team))} 預期角球</div>
+                  <div class="fx-metric-val text-pos">${an.corners.exp_home} 個</div>
+                </div>
+                <div>
+                  <div class="fx-metric-lbl">${esc(zhTeam(an.away_team))} 預期角球</div>
+                  <div class="fx-metric-val" style="color:#38bdf8;">${an.corners.exp_away} 個</div>
+                </div>
+                <div>
+                  <div class="fx-metric-lbl">主／和／客角球多</div>
+                  <div class="fx-metric-val">${pct(an.corners.home_more, 0)} / ${pct(an.corners.tie, 0)} / ${pct(an.corners.away_more, 0)}</div>
+                </div>
+                <div>
+                  <div class="fx-metric-lbl">雙隊近5場博角</div>
+                  <div class="fx-metric-val">${an.home_stats.cf5 ?? "-"} vs ${an.away_stats.cf5 ?? "-"}</div>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>總角球線</th><th>大角勝率</th><th>大角公平賠</th><th>細角勝率</th><th>細角公平賠</th></tr>
+                  </thead>
+                  <tbody>
+                    ${(an.corners.lines_table || [])
+                      .map(
+                        (r) => `<tr ${Math.abs(r.line - an.corners.line) < 0.01 ? 'style="background:rgba(245,158,11,0.12);"' : ""}>
+                          <td><b>${esc(r.line_zh)} 角</b></td>
+                          <td class="text-pos">${pct(r.over_prob)}</td>
+                          <td><b>${r.over_fair.toFixed(2)}</b></td>
+                          <td style="color:#38bdf8; font-weight:700;">${pct(r.under_prob)}</td>
+                          <td><b>${r.under_fair.toFixed(2)}</b></td>
+                        </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>`
+          : `<div class="card">
+              <div class="card-title">🚩 角球專項預測</div>
+              <div class="empty-state" style="padding:24px 10px;">本賽事（歐聯／歐霸／日職）免費歷史源暫無角球紀錄；英超、西甲、意甲、德甲四大聯賽均提供完整負二項分佈角球模型。</div>
+            </div>`
+      }
     </div>
 
     ${
@@ -1226,8 +1568,8 @@ function renderRankingsTable() {
     return;
   }
   const sorted = [...RANKINGS_DATA].sort((a, b) => {
-    const va = a[RANKINGS_SORT.key];
-    const vb = b[RANKINGS_SORT.key];
+    const va = a[RANKINGS_SORT.key] ?? -999;
+    const vb = b[RANKINGS_SORT.key] ?? -999;
     if (typeof va === "string") {
       return RANKINGS_SORT.asc ? va.localeCompare(vb) : vb.localeCompare(va);
     }
@@ -1252,6 +1594,8 @@ function renderRankingsTable() {
         <td>${t.away_ppg.toFixed(2)}</td>
         <td>${pct(t.o25_rate10, 0)}</td>
         <td>${pct(t.btts_rate10, 0)}</td>
+        <td>${t.cf5 !== null && t.cf5 !== undefined ? `${t.cf5.toFixed(1)} / ${t.ca5.toFixed(1)}` : "-"}</td>
+        <td>${t.co95_rate10 !== null && t.co95_rate10 !== undefined ? pct(t.co95_rate10, 0) : "-"}</td>
       </tr>`
     )
     .join("");
