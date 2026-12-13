@@ -104,9 +104,8 @@ async function detectAndInitMode(bustCache = false) {
     }
   }
 
-  // Load GitHub Pages static snapshot
-  const qs = bustCache ? `?t=${Date.now()}` : "";
-  const resp = await fetch(`data/snapshot.json${qs}`);
+  // Always bypass stale mobile cache when loading GitHub Pages static snapshot
+  const resp = await fetch(`data/snapshot.json?t=${Date.now()}`, { cache: "no-store" });
   if (!resp.ok) {
     throw new Error("無法載入雲端數據快照 (data/snapshot.json)");
   }
@@ -171,7 +170,134 @@ function parseOptOdd(val) {
   return Number.isFinite(n) && n > 1.0 ? n : null;
 }
 
-function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25) {
+function parseOptLine(val) {
+  if (val === null || val === undefined || val === "" || val === "AUTO") return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= -5.0 && n <= 5.0 ? Math.round(n * 4) / 4 : null;
+}
+
+const AH_ZH_MAP = {
+  "0": "平手 (0)",
+  "-0.25": "讓平/半 (-0.25)",
+  "0.25": "受讓平/半 (+0.25)",
+  "-0.5": "讓半球 (-0.5)",
+  "0.5": "受讓半球 (+0.5)",
+  "-0.75": "讓半/一 (-0.75)",
+  "0.75": "受讓半/一 (+0.75)",
+  "-1": "讓一球 (-1)",
+  "1": "受讓一球 (+1)",
+  "-1.25": "讓一/球半 (-1.25)",
+  "1.25": "受讓一/球半 (+1.25)",
+  "-1.5": "讓球半 (-1.5)",
+  "1.5": "受讓球半 (+1.5)",
+  "-1.75": "讓球半/二 (-1.75)",
+  "1.75": "受讓球半/二 (+1.75)",
+  "-2": "讓兩球 (-2)",
+  "2": "受讓兩球 (+2)",
+  "-2.25": "讓兩/兩球半 (-2.25)",
+  "2.25": "受讓兩/兩球半 (+2.25)",
+  "-2.5": "讓兩球半 (-2.5)",
+  "2.5": "受讓兩球半 (+2.5)",
+};
+
+function formatAhZh(line) {
+  let k = Math.round(Number(line) * 4) / 4;
+  if (Math.abs(k) < 1e-6) k = 0;
+  const s = String(k);
+  if (AH_ZH_MAP[s]) return AH_ZH_MAP[s];
+  return k < 0 ? `讓 ${Math.abs(k)} (${k})` : `受讓 ${Math.abs(k)} (+${k})`;
+}
+
+function ahSettleProfitJS(gd, line, odds) {
+  const q = Math.round(Number(line) * 4);
+  const h1 = q % 2 !== 0 ? (q - 1) / 4 : q / 4;
+  const h2 = q % 2 !== 0 ? (q + 1) / 4 : q / 4;
+  const halfRes = (h) => {
+    const diff = gd + h;
+    if (diff > 1e-6) return odds - 1.0;
+    if (diff < -1e-6) return -1.0;
+    return 0.0;
+  };
+  const r1 = halfRes(h1);
+  const r2 = halfRes(h2);
+  const prof = 0.5 * (r1 + r2);
+  let code = "L";
+  if (r1 > 0 && r2 > 0) code = "W";
+  else if ((r1 > 0 && r2 === 0) || (r2 > 0 && r1 === 0)) code = "HW";
+  else if (r1 === 0 && r2 === 0) code = "P";
+  else if ((r1 < 0 && r2 === 0) || (r2 < 0 && r1 === 0)) code = "HL";
+  return { prof, code };
+}
+
+function evalAsianHandicapJS(scoreMatrix, homeLine, side = "H", odds = null) {
+  const effLine = side === "H" ? Number(homeLine) : -Number(homeLine);
+  let pW = 0, pHW = 0, pP = 0, pHL = 0, pL = 0, ev = 0, totP = 0;
+  const useOdds = odds && odds > 1.0 ? Number(odds) : 2.0;
+
+  for (let i = 0; i < scoreMatrix.length; i++) {
+    for (let j = 0; j < scoreMatrix[i].length; j++) {
+      const p = Number(scoreMatrix[i][j]) || 0;
+      if (p <= 0) continue;
+      totP += p;
+      const gd = side === "H" ? (i - j) : (j - i);
+      const { prof, code } = ahSettleProfitJS(gd, effLine, useOdds);
+      if (code === "W") pW += p;
+      else if (code === "HW") pHW += p;
+      else if (code === "P") pP += p;
+      else if (code === "HL") pHL += p;
+      else pL += p;
+      if (odds && odds > 1.0) ev += p * prof;
+    }
+  }
+  const scale = totP > 0 ? 1.0 / totP : 1.0;
+  pW *= scale; pHW *= scale; pP *= scale; pHL *= scale; pL *= scale; ev *= scale;
+
+  const winEq = pW + 0.5 * pHW;
+  const lossEq = pL + 0.5 * pHL;
+  const active = winEq + lossEq;
+  const effProb = active > 1e-6 ? winEq / active : 0.5;
+  const fairOdds = winEq > 1e-6 ? 1.0 + lossEq / winEq : 99.0;
+  const kellyPct = odds && odds > 1.0 && ev > 0
+    ? Math.min(0.05, (ev / (odds - 1.0)) * 0.25) * 100.0
+    : 0;
+
+  return {
+    line: Math.round(effLine * 4) / 4,
+    line_zh: formatAhZh(effLine),
+    eff_prob: Number(effProb.toFixed(4)),
+    fair_odds: Number(fairOdds.toFixed(2)),
+    p_win: Number(pW.toFixed(4)),
+    p_half_win: Number(pHW.toFixed(4)),
+    p_push: Number(pP.toFixed(4)),
+    p_half_loss: Number(pHL.toFixed(4)),
+    p_loss: Number(pL.toFixed(4)),
+    ev: odds && odds > 1.0 ? Number(ev.toFixed(4)) : null,
+    kelly_pct: Number(kellyPct.toFixed(2)),
+  };
+}
+
+function buildAhLinesTableJS(scoreMatrix, xgHome, xgAway) {
+  const centerQ = clamp(Math.round(-(xgHome - xgAway) * 4) / 4, -2.0, 2.0);
+  const table = [];
+  for (const step of [-2, -1, 0, 1, 2]) {
+    const ln = Math.round((centerQ + step * 0.25) * 4) / 4;
+    const eh = evalAsianHandicapJS(scoreMatrix, ln, "H");
+    const ea = evalAsianHandicapJS(scoreMatrix, ln, "A");
+    table.push({
+      home_line: ln,
+      home_line_zh: formatAhZh(ln),
+      away_line_zh: formatAhZh(-ln),
+      home_prob: eh.eff_prob,
+      home_fair: eh.fair_odds,
+      away_prob: ea.eff_prob,
+      away_fair: ea.fair_odds,
+      push_prob: eh.p_push,
+    });
+  }
+  return { centerQ, table };
+}
+
+function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine = null, oddsAHH = null, oddsAHA = null) {
   const an = JSON.parse(JSON.stringify(baseAnalysis));
   const ens = an.ensemble;
   const g = an.goals;
@@ -204,18 +330,54 @@ function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25
     };
   });
 
+  // Asian Handicap markets from 6x6 score matrix
+  const mat = g.score_matrix || [];
+  const { centerQ, table } = buildAhLinesTableJS(mat, g.xg_home, g.xg_away);
+  const activeLine = ahLine !== null ? ahLine : (an.asian_handicap?.line ?? centerQ);
+  const ahH = evalAsianHandicapJS(mat, activeLine, "H", oddsAHH);
+  const ahA = evalAsianHandicapJS(mat, activeLine, "A", oddsAHA);
+  const fairAH = devigOdds([oddsAHH, oddsAHA]);
+
+  for (const [code, label, evObj, bookO, fairP] of [
+    ["AH_H", `讓球主 (${zhTeam(an.home_team)} ${ahH.line_zh})`, ahH, oddsAHH, fairAH[0]],
+    ["AH_A", `讓球客 (${zhTeam(an.away_team)} ${ahA.line_zh})`, ahA, oddsAHA, fairAH[1]],
+  ]) {
+    an.markets.push({
+      market: "AH",
+      selection: code,
+      label,
+      model_prob: evObj.eff_prob,
+      fair_odds: evObj.fair_odds,
+      book_odds: bookO ? Number(bookO.toFixed(2)) : null,
+      implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+      ev: evObj.ev,
+      edge: fairP !== null ? Number((evObj.eff_prob - fairP).toFixed(4)) : null,
+      kelly_pct: evObj.kelly_pct,
+      ah_detail: evObj,
+    });
+  }
+
+  an.asian_handicap = {
+    line: activeLine,
+    line_zh: formatAhZh(activeLine),
+    has_book_line: ahLine !== null,
+    recommended_line: centerQ,
+    home_eval: ahH,
+    away_eval: ahA,
+    lines_table: table,
+  };
+
   const vbs = an.markets.filter((m) => m.ev !== null && m.ev > 0).sort((a, b) => b.ev - a.ev);
   an.best_value_bet = vbs[0] || null;
   return an;
 }
 
-function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, oddsU25) {
-  // 1. If this exact fixture exists in the precomputed snapshot, preserve exact Python ML+Ensemble and recalculate EV with user's custom odds!
+function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine = null, oddsAHH = null, oddsAHA = null) {
   const existing = (STATIC_SNAPSHOT.fixtures || []).find(
     (f) => f.league === league && f.analysis.home_team === home && f.analysis.away_team === away
   );
   if (existing) {
-    return rebuildMarketsAndEV(existing.analysis, oddsH, oddsD, oddsA, oddsO25, oddsU25);
+    return rebuildMarketsAndEV(existing.analysis, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine, oddsAHH, oddsAHA);
   }
 
   // 2. Otherwise compute Dixon-Coles Poisson + Elo + Rules locally in JS using exported league params
@@ -331,7 +493,7 @@ function simulateStaticMatch(league, home, away, oddsH, oddsD, oddsA, oddsO25, o
     away_stats: at,
     h2h,
   };
-  return rebuildMarketsAndEV(base, oddsH, oddsD, oddsA, oddsO25, oddsU25);
+  return rebuildMarketsAndEV(base, oddsH, oddsD, oddsA, oddsO25, oddsU25, ahLine, oddsAHH, oddsAHA);
 }
 
 /* ---------------- Status & Data Refresh ---------------- */
@@ -562,12 +724,12 @@ function renderFixtureCard(item, idx) {
           <div class="fx-metric-val">${goals.xg_home} - ${goals.xg_away}</div>
         </div>
         <div>
-          <div class="fx-metric-lbl">大球 2.5</div>
-          <div class="fx-metric-val">${pct(goals.over_25, 0)}</div>
+          <div class="fx-metric-lbl">亞洲讓球線</div>
+          <div class="fx-metric-val">${an.asian_handicap ? esc(an.asian_handicap.line_zh) : "-"}</div>
         </div>
         <div>
-          <div class="fx-metric-lbl">雙方入球</div>
-          <div class="fx-metric-val">${pct(goals.btts_yes, 0)}</div>
+          <div class="fx-metric-lbl">大2.5 / 雙進</div>
+          <div class="fx-metric-val">${pct(goals.over_25, 0)} / ${pct(goals.btts_yes, 0)}</div>
         </div>
         <div>
           <div class="fx-metric-lbl">最可能波膽</div>
@@ -599,6 +761,19 @@ async function openFixtureByIdx(idx) {
   document.getElementById("an-odd-a").value = item.odds?.A || "";
   document.getElementById("an-odd-o25").value = item.odds?.O25 || "";
   document.getElementById("an-odd-u25").value = item.odds?.U25 || "";
+  const ahSel = document.getElementById("an-ah-line");
+  if (ahSel) {
+    const ln = item.odds?.AH_LINE;
+    if (ln !== null && ln !== undefined) {
+      const strVal = Number(ln).toFixed(ln % 1 === 0 ? 1 : 2).replace(/(\.\d*?)0+$/, "$1");
+      const optExists = Array.from(ahSel.options).some((o) => Number(o.value) === Number(ln));
+      ahSel.value = optExists ? Array.from(ahSel.options).find((o) => Number(o.value) === Number(ln)).value : "AUTO";
+    } else {
+      ahSel.value = "AUTO";
+    }
+  }
+  document.getElementById("an-odd-ahh").value = item.odds?.AHH || "";
+  document.getElementById("an-odd-aha").value = item.odds?.AHA || "";
   await runMatchAnalysis();
 }
 
@@ -668,7 +843,10 @@ async function runMatchAnalysis() {
         parseOptOdd(document.getElementById("an-odd-d").value),
         parseOptOdd(document.getElementById("an-odd-a").value),
         parseOptOdd(document.getElementById("an-odd-o25").value),
-        parseOptOdd(document.getElementById("an-odd-u25").value)
+        parseOptOdd(document.getElementById("an-odd-u25").value),
+        parseOptLine(document.getElementById("an-ah-line")?.value),
+        parseOptOdd(document.getElementById("an-odd-ahh")?.value),
+        parseOptOdd(document.getElementById("an-odd-aha")?.value)
       );
       if (!an) {
         out.innerHTML = `<div class="card empty-state">找不到 ${esc(home)} vs ${esc(away)} 嘅模型參數（可能係非現役球隊）。</div>`;
@@ -690,6 +868,9 @@ async function runMatchAnalysis() {
       odds_a: document.getElementById("an-odd-a").value,
       odds_o25: document.getElementById("an-odd-o25").value,
       odds_u25: document.getElementById("an-odd-u25").value,
+      ah_line: document.getElementById("an-ah-line")?.value || "AUTO",
+      odds_ahh: document.getElementById("an-odd-ahh")?.value || "",
+      odds_aha: document.getElementById("an-odd-aha")?.value || "",
     });
 
     out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
@@ -886,7 +1067,7 @@ function renderDetailedAnalysis(an) {
     </div>
 
     <div class="card">
-      <div class="card-title">💰 盤口價值分析 (Value Bet &amp; 1/4 凱利建議注碼)</div>
+      <div class="card-title">💰 全盤口價值分析 (1X2 / 大小球 / 亞洲讓球盤 &amp; 1/4 凱利)</div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -904,6 +1085,62 @@ function renderDetailedAnalysis(an) {
         </table>
       </div>
     </div>
+
+    ${
+      an.asian_handicap
+        ? `<div class="card">
+            <div class="card-title">⚖️ 亞洲讓球盤詳細分佈（當前評估：${esc(zhTeam(an.home_team))} ${esc(an.asian_handicap.line_zh)}）</div>
+            <div class="fx-metrics" style="margin-bottom:12px;">
+              <div>
+                <div class="fx-metric-lbl">主盤全贏 / 贏半</div>
+                <div class="fx-metric-val text-pos">${pct(an.asian_handicap.home_eval.p_win)} / ${pct(an.asian_handicap.home_eval.p_half_win)}</div>
+              </div>
+              <div>
+                <div class="fx-metric-lbl">走盤退本 (Push)</div>
+                <div class="fx-metric-val">${pct(an.asian_handicap.home_eval.p_push)}</div>
+              </div>
+              <div>
+                <div class="fx-metric-lbl">主盤輸半 / 全輸</div>
+                <div class="fx-metric-val text-neg">${pct(an.asian_handicap.home_eval.p_half_loss)} / ${pct(an.asian_handicap.home_eval.p_loss)}</div>
+              </div>
+              <div>
+                <div class="fx-metric-lbl">模型平衡盤口</div>
+                <div class="fx-metric-val text-gold">${esc(formatAhZh(an.asian_handicap.recommended_line))}</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>主隊盤口 (${esc(zhTeam(an.home_team))})</th>
+                    <th>主贏盤率</th>
+                    <th>主公平賠率</th>
+                    <th>走盤率</th>
+                    <th>客隊盤口 (${esc(zhTeam(an.away_team))})</th>
+                    <th>客贏盤率</th>
+                    <th>客公平賠率</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(an.asian_handicap.lines_table || [])
+                    .map(
+                      (r) => `<tr ${Math.abs(r.home_line - an.asian_handicap.line) < 0.01 ? 'style="background:rgba(56,189,248,0.1);"' : ""}>
+                        <td><b>${esc(r.home_line_zh)}</b></td>
+                        <td class="text-pos">${pct(r.home_prob)}</td>
+                        <td><b>${r.home_fair.toFixed(2)}</b></td>
+                        <td class="text-muted">${pct(r.push_prob)}</td>
+                        <td><b>${esc(r.away_line_zh)}</b></td>
+                        <td style="color:#38bdf8; font-weight:700;">${pct(r.away_prob)}</td>
+                        <td><b>${r.away_fair.toFixed(2)}</b></td>
+                      </tr>`
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>`
+        : ""
+    }
 
     <div class="two-col">
       <div class="card">
@@ -1056,7 +1293,8 @@ async function runBacktest() {
 
   if (STATIC_SNAPSHOT) {
     const lg = document.getElementById("bt-league").value;
-    const mkt = document.getElementById("bt-market").value === "OU25" ? "OU25" : "1X2";
+    const rawMkt = document.getElementById("bt-market").value;
+    const mkt = rawMkt === "OU25" ? "OU25" : (rawMkt === "AH" ? "AH" : "1X2");
     const key = `${lg}_${mkt}`;
     const res = STATIC_SNAPSHOT.backtests?.[key];
     if (!res) {
@@ -1169,7 +1407,17 @@ function renderBacktestResult(res, isStaticPreset) {
         <td>${b.odds.toFixed(2)}</td>
         <td class="text-gold">${signedPct(b.ev)}</td>
         <td>${b.stake.toFixed(2)}u</td>
-        <td>${b.won ? `<span class="text-pos">贏</span>` : `<span class="text-neg">輸</span>`}</td>
+        <td>${
+          b.outcome === "HW"
+            ? `<span class="text-pos">贏半</span>`
+            : b.outcome === "P"
+              ? `<span class="text-muted">走盤</span>`
+              : b.outcome === "HL"
+                ? `<span class="text-neg">輸半</span>`
+                : b.won
+                  ? `<span class="text-pos">贏</span>`
+                  : `<span class="text-neg">輸</span>`
+        }</td>
         <td class="${b.profit >= 0 ? "text-pos" : "text-neg"}">${b.profit >= 0 ? "+" : ""}${b.profit.toFixed(2)}u</td>
         <td>${b.bankroll.toFixed(2)}u</td>
       </tr>`
