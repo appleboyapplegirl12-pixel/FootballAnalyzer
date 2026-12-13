@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-notify:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -60,17 +60,15 @@ jobs:
         with:
           path: football_analyzer/dist
 
-      - name: Send Telegram Daily Football Briefing
-        if: github.event_name != 'workflow_dispatch' || inputs.send_telegram == true
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          MIN_EV: ${{ inputs.min_ev || '0.06' }}
-        run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
+      - name: Upload cached data for Telegram job
+        uses: actions/upload-artifact@v4
+        with:
+          name: football-data-cache
+          path: football_analyzer/data
+          retention-days: 1
 
   deploy-pages:
-    needs: build-and-notify
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -79,3 +77,38 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  notify-telegram:
+    needs: deploy-pages
+    if: github.event_name != 'workflow_dispatch' || inputs.send_telegram == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download refreshed football data
+        uses: actions/download-artifact@v4
+        with:
+          name: football-data-cache
+          path: football_analyzer/data
+
+      - name: Wait briefly for GitHub Pages CDN propagation
+        run: sleep 8
+
+      - name: Send Telegram Daily Football Briefing
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/?r=${{ github.run_id }}
+          MIN_EV: ${{ inputs.min_ev || '0.06' }}
+        run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
