@@ -2,11 +2,22 @@
 
 let APP_STATUS = null;
 let STATIC_SNAPSHOT = null; // Non-null when running in Cloud Static Mode (GitHub Pages)
+let TEAM_ZH_MAP = {};
 let INIT_PROMISE = null;
 let CURRENT_FIXTURES = [];
 let RANKINGS_DATA = [];
 let RANKINGS_SORT = { key: "elo", asc: false };
 let SEARCH_TIMER = null;
+
+function zhTeam(name) {
+  if (!name) return "";
+  return TEAM_ZH_MAP[name] || name;
+}
+
+function zhTeamOption(name) {
+  const z = zhTeam(name);
+  return z !== name ? `${z} (${name})` : name;
+}
 
 function pct(v, digits = 1) {
   if (v === null || v === undefined || Number.isNaN(v)) return "-";
@@ -168,9 +179,9 @@ function rebuildMarketsAndEV(baseAnalysis, oddsH, oddsD, oddsA, oddsO25, oddsU25
   const fairOU = devigOdds([oddsO25, oddsU25]);
 
   const defs = [
-    ["1X2", "H", `主勝 (${an.home_team})`, ens.H, oddsH, fair1x2[0]],
+    ["1X2", "H", `主勝 (${zhTeam(an.home_team)})`, ens.H, oddsH, fair1x2[0]],
     ["1X2", "D", "和局 (Draw)", ens.D, oddsD, fair1x2[1]],
-    ["1X2", "A", `客勝 (${an.away_team})`, ens.A, oddsA, fair1x2[2]],
+    ["1X2", "A", `客勝 (${zhTeam(an.away_team)})`, ens.A, oddsA, fair1x2[2]],
     ["OU25", "O25", "大球 > 2.5", g.over_25, oddsO25, fairOU[0]],
     ["OU25", "U25", "小球 < 2.5", g.under_25, oddsU25, fairOU[1]],
   ];
@@ -328,6 +339,7 @@ async function loadStatus(bustCache = false) {
   try {
     const data = await detectAndInitMode(bustCache);
     APP_STATUS = data;
+    TEAM_ZH_MAP = STATIC_SNAPSHOT?.team_zh || data?.team_zh || {};
     const totalMatches = (data.leagues || []).reduce((acc, l) => acc + (l.matches || 0), 0);
     const readyLeagues = (data.leagues || []).filter((l) => l.ready).length;
 
@@ -421,7 +433,13 @@ async function loadFixtures() {
       list = (STATIC_SNAPSHOT.fixtures || []).filter((item) => {
         if (league !== "ALL" && item.league !== league) return false;
         const an = item.analysis;
-        if (q && !an.home_team.toLowerCase().includes(q) && !an.away_team.toLowerCase().includes(q)) {
+        if (
+          q &&
+          !an.home_team.toLowerCase().includes(q) &&
+          !an.away_team.toLowerCase().includes(q) &&
+          !zhTeam(an.home_team).toLowerCase().includes(q) &&
+          !zhTeam(an.away_team).toLowerCase().includes(q)
+        ) {
           return false;
         }
         if (onlyOdds && !(item.odds?.H && item.odds?.D && item.odds?.A)) return false;
@@ -443,7 +461,7 @@ async function loadFixtures() {
       const bv = top.analysis.best_value_bet;
       document.getElementById("kpi-best-ev").textContent = signedPct(bv.ev, 1);
       document.getElementById("kpi-best-match").textContent =
-        `${top.analysis.home_team} vs ${top.analysis.away_team} (${bv.label})`;
+        `${zhTeam(top.analysis.home_team)} vs ${zhTeam(top.analysis.away_team)} (${bv.label})`;
     } else {
       document.getElementById("kpi-best-ev").textContent = "-";
       document.getElementById("kpi-best-match").textContent = "可於對戰模擬手動輸入馬會賠率";
@@ -505,7 +523,7 @@ function renderFixtureCard(item, idx) {
       <div class="fx-head">
         <div>
           <span class="league-badge">${esc(item.league_zh)}</span>
-          <span style="margin-left:6px;">${esc(item.date)} ${esc(item.time || "")}</span>
+          <span style="margin-left:6px;">${esc(item.date)} ${item.time ? esc(item.time) + " HKT" : ""}</span>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           <span class="text-muted">規則訊號 ${an.rules.signal_score}</span>
@@ -515,12 +533,12 @@ function renderFixtureCard(item, idx) {
 
       <div class="fx-teams">
         <div class="team-box">
-          <div class="team-name">${esc(an.home_team)}</div>
+          <div class="team-name">${esc(zhTeam(an.home_team))}</div>
           <div class="team-meta">Elo ${an.elo.home} · ${renderFormDots(an.home_stats.form5)}</div>
         </div>
         <div class="vs-pill">VS</div>
         <div class="team-box away">
-          <div class="team-name">${esc(an.away_team)}</div>
+          <div class="team-name">${esc(zhTeam(an.away_team))}</div>
           <div class="team-meta">${renderFormDots(an.away_stats.form5)} · Elo ${an.elo.away}</div>
         </div>
       </div>
@@ -602,8 +620,8 @@ async function loadAnalyzerTeams(preHome = null, preAway = null) {
   const homeSel = document.getElementById("an-home");
   const awaySel = document.getElementById("an-away");
 
-  homeSel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
-  awaySel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  homeSel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(zhTeamOption(t))}</option>`).join("");
+  awaySel.innerHTML = allTeams.map((t) => `<option value="${esc(t)}">${esc(zhTeamOption(t))}</option>`).join("");
 
   if (preHome && allTeams.includes(preHome)) {
     homeSel.value = preHome;
@@ -658,7 +676,7 @@ async function runMatchAnalysis() {
         return;
       }
       renderDetailedAnalysis(an);
-      showToast(`✅ 已更新分析：${home} vs ${away}`);
+      showToast(`✅ 已更新分析：${zhTeam(home)} vs ${zhTeam(away)}`);
       out.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -681,7 +699,7 @@ async function runMatchAnalysis() {
       return;
     }
     renderDetailedAnalysis(res.analysis);
-    showToast(`✅ 已更新分析：${home} vs ${away}`);
+    showToast(`✅ 已更新分析：${zhTeam(home)} vs ${zhTeam(away)}`);
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     out.innerHTML = `<div class="card empty-state">分析發生錯誤：${esc(e.message)}</div>`;
@@ -764,7 +782,7 @@ function renderDetailedAnalysis(an) {
 
   const renderRecentTable = (title, matches) => `
     <div class="card">
-      <div class="card-title">${esc(title)}（近 5 場）</div>
+      <div class="card-title">${esc(zhTeam(title))}（近 5 場）</div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>日期</th><th>對手</th><th>主/客</th><th>比數</th><th>賽果</th></tr></thead>
@@ -773,7 +791,7 @@ function renderDetailedAnalysis(an) {
               .map(
                 (r) => `<tr>
                   <td class="text-muted">${esc(r.date)}</td>
-                  <td>${esc(r.opponent)}</td>
+                  <td>${esc(zhTeam(r.opponent))}</td>
                   <td>${r.venue === "H" ? "主" : "客"}</td>
                   <td><b>${r.gf}-${r.ga}</b></td>
                   <td><span class="form-dot form-${r.res}">${r.res}</span></td>
@@ -789,9 +807,9 @@ function renderDetailedAnalysis(an) {
     .map(
       (r) => `<tr>
         <td class="text-muted">${esc(r.date)}</td>
-        <td>${esc(r.home)}</td>
+        <td>${esc(zhTeam(r.home))}</td>
         <td><b>${r.hg} - ${r.ag}</b></td>
-        <td>${esc(r.away)}</td>
+        <td>${esc(zhTeam(r.away))}</td>
       </tr>`
     )
     .join("");
@@ -800,7 +818,7 @@ function renderDetailedAnalysis(an) {
     <div class="card">
       <div class="fx-teams" style="margin-bottom:14px;">
         <div class="team-box">
-          <div class="team-name" style="font-size:19px;">${esc(an.home_team)} <span class="text-muted" style="font-size:12px;">(主)</span></div>
+          <div class="team-name" style="font-size:19px;">${esc(zhTeam(an.home_team))} <span class="text-muted" style="font-size:12px;">(主)</span></div>
           <div class="team-meta">Elo ${an.elo.home} · 規則分 ${an.rules.home_rule_score} · ${renderFormDots(an.home_stats.form5)}</div>
         </div>
         <div style="text-align:center;">
@@ -808,7 +826,7 @@ function renderDetailedAnalysis(an) {
           <div class="text-muted" style="font-size:11px;">Poisson 預期入球</div>
         </div>
         <div class="team-box away">
-          <div class="team-name" style="font-size:19px;"><span class="text-muted" style="font-size:12px;">(客)</span> ${esc(an.away_team)}</div>
+          <div class="team-name" style="font-size:19px;"><span class="text-muted" style="font-size:12px;">(客)</span> ${esc(zhTeam(an.away_team))}</div>
           <div class="team-meta">${renderFormDots(an.away_stats.form5)} · 規則分 ${an.rules.away_rule_score} · Elo ${an.elo.away}</div>
         </div>
       </div>
@@ -822,9 +840,9 @@ function renderDetailedAnalysis(an) {
           <thead>
             <tr>
               <th>模型 / 來源</th>
-              <th>主勝 (${esc(an.home_team)})</th>
+              <th>主勝 (${esc(zhTeam(an.home_team))})</th>
               <th>和局</th>
-              <th>客勝 (${esc(an.away_team)})</th>
+              <th>客勝 (${esc(zhTeam(an.away_team))})</th>
               <th>大球 2.5</th>
               <th>雙進 BTTS</th>
             </tr>
@@ -985,7 +1003,7 @@ function renderRankingsTable() {
       (t, idx) => `
       <tr style="cursor:pointer;" onclick="quickInspectTeam('${esc(league)}', ${idx})">
         <td class="text-muted">${t.rank}</td>
-        <td><b>${esc(t.team)}</b></td>
+        <td><b>${esc(zhTeam(t.team))}</b> <span class="text-muted" style="font-size:11px;">${zhTeam(t.team) !== t.team ? esc(t.team) : ""}</span></td>
         <td class="text-gold">${t.elo.toFixed(1)}</td>
         <td class="${t.attack >= 1.15 ? "text-pos" : ""}">${t.attack.toFixed(2)}</td>
         <td class="${t.defense <= 0.88 ? "text-pos" : (t.defense >= 1.15 ? "text-neg" : "")}">${t.defense.toFixed(2)}</td>
@@ -1010,7 +1028,7 @@ async function quickInspectTeam(league, idx) {
   switchTab("analyzer");
   document.getElementById("an-league").value = league;
   await loadAnalyzerTeams(t.team, null);
-  showToast(`已載入 ${t.team} 至對戰分析器，請選擇客隊後點擊「即時分析」`);
+  showToast(`已載入 ${zhTeam(t.team)} 至對戰分析器，請選擇客隊後點擊「即時分析」`);
 }
 
 /* ---------------- Tab 4: Walk-Forward Backtest Lab ---------------- */
@@ -1144,7 +1162,7 @@ function renderBacktestResult(res, isStaticPreset) {
       (b) => `
       <tr>
         <td class="text-muted">${esc(b.date)}</td>
-        <td>${esc(b.home)} vs ${esc(b.away)}</td>
+        <td>${esc(zhTeam(b.home))} vs ${esc(zhTeam(b.away))}</td>
         <td><b>${esc(b.score)}</b></td>
         <td><span class="league-badge">${esc(b.market)} ${esc(b.selection)}</span></td>
         <td>${pct(b.model_prob)}</td>

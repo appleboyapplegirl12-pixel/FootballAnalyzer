@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=3" />
+  <link rel="stylesheet" href="static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -88,7 +88,7 @@
         </div>
         <div class="field" style="flex:1; min-width:180px;">
           <label>搜尋球隊</label>
-          <input id="filter-search" type="text" placeholder="輸入球隊名稱 (e.g. Arsenal, Real Madrid)..." oninput="debouncedFixtures()" />
+          <input id="filter-search" type="text" placeholder="輸入中／英文隊名 (e.g. 阿仙奴, 皇馬, 神戶)..." oninput="debouncedFixtures()" />
         </div>
         <label class="field checkbox-field">
           <input id="filter-only-odds" type="checkbox" onchange="loadFixtures()" />
@@ -273,6 +273,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=3"></script>
+  <script src="static/app.js?v=4"></script>
 </body>
 </html>
