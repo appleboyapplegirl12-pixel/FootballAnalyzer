@@ -557,15 +557,17 @@ class EloRatingSystem:
 class DixonColesPoisson:
     def __init__(
         self,
-        decay_rate: float = DEFAULT_SETTINGS["poisson_decay"],
+        decay_rate: float = 0.0045,
         rho: float = DEFAULT_SETTINGS["dixon_coles_rho"],
         reg_strength: float = 3.0,
         max_goals: int = 6,
+        recent5_weight: float = 0.60,
     ):
         self.decay_rate = decay_rate
         self.rho = rho
         self.reg_strength = reg_strength
         self.max_goals = max_goals
+        self.recent5_weight = recent5_weight
         self.avg_home_goals: float = 1.50
         self.avg_away_goals: float = 1.18
         self.attack: dict[str, float] = {}
@@ -631,14 +633,49 @@ class DixonColesPoisson:
         self.defense = {t: float(defn[i]) for i, t in enumerate(teams)}
         return self
 
-    def predict(self, home: str, away: str) -> dict[str, Any]:
+    def predict(
+        self,
+        home: str,
+        away: str,
+        home_recent: dict[str, Any] | None = None,
+        away_recent: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         att_h = self.attack.get(home, 1.0)
         def_h = self.defense.get(home, 1.0)
         att_a = self.attack.get(away, 1.0)
         def_a = self.defense.get(away, 1.0)
 
-        lam_h = _clamp(self.avg_home_goals * att_h * def_a, 0.25, 4.2)
-        lam_a = _clamp(self.avg_away_goals * att_a * def_h, 0.20, 3.8)
+        lam_h_struct = _clamp(self.avg_home_goals * att_h * def_a, 0.25, 4.2)
+        lam_a_struct = _clamp(self.avg_away_goals * att_a * def_h, 0.20, 3.8)
+
+        # Blend 60% Recent-5-match scoring/conceding tempo + 40% structural Dixon-Coles xG
+        w_rec = self.recent5_weight
+        if (
+            home_recent
+            and away_recent
+            and home_recent.get("matches_played", 0) >= 3
+            and away_recent.get("matches_played", 0) >= 3
+        ):
+            avg_g = max(0.5, 0.5 * (self.avg_home_goals + self.avg_away_goals))
+            home_boost = self.avg_home_goals / avg_g
+            away_boost = self.avg_away_goals / avg_g
+
+            h_gf5 = float(home_recent.get("gf5", avg_g))
+            h_ga5 = float(home_recent.get("ga5", avg_g))
+            a_gf5 = float(away_recent.get("gf5", avg_g))
+            a_ga5 = float(away_recent.get("ga5", avg_g))
+
+            lam_h_rec = _clamp(0.5 * (h_gf5 + a_ga5) * home_boost, 0.25, 4.5)
+            lam_a_rec = _clamp(0.5 * (a_gf5 + h_ga5) * away_boost, 0.20, 4.2)
+
+            # Scale recent weight smoothly if a team has only 3-4 matches
+            n_eff = min(5, home_recent.get("matches_played", 5), away_recent.get("matches_played", 5))
+            eff_w = w_rec * (n_eff / 5.0)
+            lam_h = _clamp(eff_w * lam_h_rec + (1.0 - eff_w) * lam_h_struct, 0.25, 4.3)
+            lam_a = _clamp(eff_w * lam_a_rec + (1.0 - eff_w) * lam_a_struct, 0.20, 4.0)
+        else:
+            lam_h = lam_h_struct
+            lam_a = lam_a_struct
 
         mg = self.max_goals
         matrix = np.zeros((mg + 1, mg + 1), dtype=float)
@@ -1065,6 +1102,121 @@ class MultinomialLogReg:
 # ---------------------------------------------------------------------------
 # 4. Explainable Rule-Based Scoring Engine
 # ---------------------------------------------------------------------------
+def blend_market_eval(
+    ev_obj: dict[str, Any],
+    book_odds: float | None,
+    fair_market_prob: float | None,
+    model_weight: float = 0.50,
+) -> dict[str, Any]:
+    """Blend pure statistical model probability with de-vigged market implied probability (50/50)."""
+    out = dict(ev_obj)
+    raw_p = float(ev_obj["eff_prob"])
+    out["raw_model_prob"] = round(raw_p, 4)
+
+    if fair_market_prob is None or book_odds is None or book_odds <= 1.0:
+        out["blended"] = False
+        return out
+
+    blended_p = _clamp(model_weight * raw_p + (1.0 - model_weight) * float(fair_market_prob), 0.01, 0.99)
+    p_push = float(ev_obj.get("p_push", 0.0))
+    active_mass = max(0.05, 1.0 - p_push)
+    blended_ev = active_mass * (blended_p * float(book_odds) - 1.0)
+    blended_fair = 1.0 / blended_p
+
+    kelly_pct = 0.0
+    if blended_ev > 0:
+        full_k = blended_ev / (float(book_odds) - 1.0)
+        kelly_pct = min(
+            DEFAULT_SETTINGS["max_stake_pct"],
+            full_k * DEFAULT_SETTINGS["kelly_fraction"],
+        ) * 100.0
+
+    out["eff_prob"] = round(blended_p, 4)
+    out["fair_odds"] = round(blended_fair, 2)
+    out["ev"] = round(blended_ev, 4)
+    out["kelly_pct"] = round(kelly_pct, 2)
+    out["blended"] = True
+    return out
+
+
+def check_contrarian_filter(
+    best_bet: dict[str, Any] | None,
+    submodels: dict[str, dict[str, float]],
+    xg_total: float,
+    odds_o: float | None = None,
+    odds_u: float | None = None,
+    odds_h: float | None = None,
+    odds_a: float | None = None,
+) -> dict[str, Any]:
+    """Check if the recommended pick goes against a strong bookmaker favorite (Contrarian Filter).
+
+    When going against a low-odds bookmaker direction, check if all 3 submodels (Dixon-Coles, Elo, ML)
+    agree AND expected total goals <= 2.4. If there is disagreement OR xg_total > 2.4, flag as
+    '⚠️ 逆向高波動（僅宜單場）' and exclude from Parlay Safe list.
+    """
+    # Check 3-submodel 1X2 consensus
+    top_p = max(("H", "D", "A"), key=lambda k: submodels["poisson"][k])
+    top_e = max(("H", "D", "A"), key=lambda k: submodels["elo"][k])
+    top_m = max(("H", "D", "A"), key=lambda k: submodels["ml"][k])
+    submodels_unanimous = (top_p == top_e == top_m)
+
+    if not best_bet:
+        return {
+            "is_contrarian": False,
+            "is_volatile": False,
+            "parlay_safe": submodels_unanimous,
+            "submodels_unanimous": submodels_unanimous,
+            "reason": "",
+        }
+
+    mtype = best_bet.get("market", "")
+    sel = best_bet.get("selection", "")
+    imp_p = best_bet.get("implied_prob")
+    is_contrarian = False
+    reasons: list[str] = []
+
+    if mtype == "OU":
+        # Contrarian if backing Under while bookmaker favors Over (low odds < 1.85 / implied < 0.48), or vice versa
+        if sel == "U_GL" and ((odds_o is not None and odds_o < 1.85) or (imp_p is not None and imp_p < 0.46)):
+            is_contrarian = True
+            reasons.append("逆莊家低水大球")
+        elif sel == "O_GL" and ((odds_u is not None and odds_u < 1.85) or (imp_p is not None and imp_p < 0.46)):
+            is_contrarian = True
+            reasons.append("逆莊家低水小球")
+    elif mtype == "1X2":
+        if sel == "H" and odds_a is not None and odds_a < 1.85:
+            is_contrarian = True
+            reasons.append("逆莊家客勝低水")
+        elif sel == "A" and odds_h is not None and odds_h < 1.85:
+            is_contrarian = True
+            reasons.append("逆莊家主勝低水")
+        elif sel == "D" and ((odds_h is not None and odds_h < 1.75) or (odds_a is not None and odds_a < 1.75)):
+            is_contrarian = True
+            reasons.append("逆莊家低水強隊買和")
+    elif mtype == "AH":
+        if imp_p is not None and imp_p < 0.46:
+            is_contrarian = True
+            reasons.append("逆讓球盤低水方向")
+
+    is_volatile = False
+    if is_contrarian:
+        if not submodels_unanimous:
+            is_volatile = True
+            reasons.append("三子模型存在分歧")
+        if xg_total > 2.4:
+            is_volatile = True
+            reasons.append(f"預期總入球 {xg_total:.2f} > 2.4")
+
+    parlay_safe = not is_volatile
+    return {
+        "is_contrarian": is_contrarian,
+        "is_volatile": is_volatile,
+        "parlay_safe": parlay_safe,
+        "submodels_unanimous": submodels_unanimous,
+        "reason": "；".join(reasons),
+    }
+
+
 def evaluate_rules(
     home: str,
     away: str,
@@ -1073,6 +1225,7 @@ def evaluate_rules(
     poisson_res: dict[str, Any],
     best_ev: float | None = None,
     corner_res: dict[str, Any] | None = None,
+    contrarian_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute interpretable 0-100 rule scores and Chinese insight tags."""
     hs = tracker.get_team_summary(home)
@@ -1147,10 +1300,15 @@ def evaluate_rules(
     elif h2h_n >= 3 and h2h_wins_a >= h2h_wins_h + 2:
         tags.append({"text": "客隊對賽佔優", "tone": "sky"})
 
-    if best_ev is not None and best_ev >= 0.05:
+    if contrarian_info and contrarian_info.get("is_volatile"):
+        tags.insert(0, {"text": "⚠️ 逆向高波動（僅宜單場）", "tone": "rose"})
+    elif best_ev is not None and best_ev >= 0.05:
         tags.append({"text": f"高價值 EV +{best_ev * 100:.1f}%", "tone": "gold"})
     elif best_ev is not None and best_ev >= 0.02:
         tags.append({"text": f"正期望值 +{best_ev * 100:.1f}%", "tone": "emerald"})
+
+    if contrarian_info and contrarian_info.get("parlay_safe") and best_ev is not None and best_ev >= 0.02:
+        tags.append({"text": "🛡️ 過關穩膽", "tone": "emerald"})
 
     if corner_res and corner_res.get("available"):
         if corner_res["exp_total"] >= 10.7:
@@ -1255,9 +1413,11 @@ class LeagueAnalyzer:
 
         elo_h = self.elo.get(home)
         elo_a = self.elo.get(away)
+        home_summary = self.tracker.get_team_summary(home)
+        away_summary = self.tracker.get_team_summary(away)
 
         p_elo = self.elo.predict_1x2(home, away)
-        poisson_res = self.poisson.predict(home, away)
+        poisson_res = self.poisson.predict(home, away, home_recent=home_summary, away_recent=away_summary)
         p_poi = poisson_res["probs"]
 
         feat = self.tracker.extract_features(home, away, elo_h, elo_a, dt_ts)
@@ -1282,8 +1442,11 @@ class LeagueAnalyzer:
         away_zh = to_zh(away)
         raw_mat = poisson_res["raw_matrix"]
         active_ou_line = float(ou_line) if ou_line is not None else 2.5
-        ou_o_eval = eval_over_under_matrix(raw_mat, active_ou_line, side="O", odds=odds_o25)
-        ou_u_eval = eval_over_under_matrix(raw_mat, active_ou_line, side="U", odds=odds_u25)
+        # Flexible Over/Under Goals with 50% Model + 50% De-Vigged Market Blending
+        raw_ou_o = eval_over_under_matrix(raw_mat, active_ou_line, side="O", odds=odds_o25)
+        raw_ou_u = eval_over_under_matrix(raw_mat, active_ou_line, side="U", odds=odds_u25)
+        ou_o_eval = blend_market_eval(raw_ou_o, odds_o25, fair_ou[0], model_weight=0.50)
+        ou_u_eval = blend_market_eval(raw_ou_u, odds_u25, fair_ou[1], model_weight=0.50)
         ou_lbl = format_ou_zh(active_ou_line)
 
         markets: list[dict[str, Any]] = []
@@ -1320,7 +1483,7 @@ class LeagueAnalyzer:
                 }
             )
 
-        # Flexible Over/Under Goals (supports 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0)
+        # Flexible Over/Under Goals (50% Model + 50% Market Blended when odds provided)
         for code, lbl, ev_obj, book_o, fair_p in [
             ("O_GL", f"大球 > {ou_lbl}", ou_o_eval, odds_o25, fair_ou[0]),
             ("U_GL", f"小球 < {ou_lbl}", ou_u_eval, odds_u25, fair_ou[1]),
@@ -1331,6 +1494,8 @@ class LeagueAnalyzer:
                     "selection": code,
                     "label": lbl,
                     "model_prob": ev_obj["eff_prob"],
+                    "raw_model_prob": ev_obj.get("raw_model_prob", ev_obj["eff_prob"]),
+                    "market_blended": bool(ev_obj.get("blended", False)),
                     "fair_odds": ev_obj["fair_odds"],
                     "book_odds": round(book_o, 2) if book_o else None,
                     "implied_prob": round(fair_p, 4) if fair_p else None,
@@ -1406,13 +1571,44 @@ class LeagueAnalyzer:
         else:
             grade = "C"
 
+        submodels_dict = {
+            "poisson": {k: round(v, 4) for k, v in p_poi.items()},
+            "elo": {k: round(v, 4) for k, v in p_elo.items()},
+            "ml": {k: round(v, 4) for k, v in p_ml.items()},
+        }
+        xg_total = round(poisson_res["xg_home"] + poisson_res["xg_away"], 2)
+        contrarian = check_contrarian_filter(
+            best_bet=best_bet,
+            submodels=submodels_dict,
+            xg_total=xg_total,
+            odds_o=odds_o25,
+            odds_u=odds_u25,
+            odds_h=odds_h,
+            odds_a=odds_a,
+        )
+
+        # Downgrade confidence grade slightly if contrarian & volatile
+        if contrarian["is_volatile"] and grade in ("S", "A"):
+            grade = "B"
+
         # Top statistical pick even when odds are absent
         top_1x2_key = max(("H", "D", "A"), key=lambda k: ens[k])
         top_1x2_label = {"H": f"主勝 {home_zh}", "D": "和局", "A": f"客勝 {away_zh}"}[top_1x2_key]
 
         rules = evaluate_rules(
-            home, away, self.tracker, self.elo, poisson_res, best_ev=best_ev, corner_res=corner_res
+            home,
+            away,
+            self.tracker,
+            self.elo,
+            poisson_res,
+            best_ev=best_ev,
+            corner_res=corner_res,
+            contrarian_info=contrarian,
         )
+
+        # Effective Over/Under 2.5 headline probabilities (market-blended if 2.5 odds provided)
+        blended_o25 = ou_o_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_o_eval.get("blended")) else poisson_res["over_25"]
+        blended_u25 = ou_u_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_u_eval.get("blended")) else poisson_res["under_25"]
 
         return {
             "league": self.league,
@@ -1424,17 +1620,17 @@ class LeagueAnalyzer:
                 "diff": round(elo_h - elo_a, 1),
             },
             "ensemble": {k: round(v, 4) for k, v in ens.items()},
-            "submodels": {
-                "poisson": {k: round(v, 4) for k, v in p_poi.items()},
-                "elo": {k: round(v, 4) for k, v in p_elo.items()},
-                "ml": {k: round(v, 4) for k, v in p_ml.items()},
-            },
+            "submodels": submodels_dict,
             "goals": {
                 "xg_home": poisson_res["xg_home"],
                 "xg_away": poisson_res["xg_away"],
+                "xg_total": xg_total,
                 "over_15": poisson_res["over_15"],
-                "over_25": poisson_res["over_25"],
-                "under_25": poisson_res["under_25"],
+                "over_25": blended_o25,
+                "under_25": blended_u25,
+                "raw_over_25": poisson_res["over_25"],
+                "raw_under_25": poisson_res["under_25"],
+                "ou_blended": bool(ou_o_eval.get("blended", False)),
                 "over_35": poisson_res["over_35"],
                 "btts_yes": poisson_res["btts_yes"],
                 "btts_no": poisson_res["btts_no"],
@@ -1443,6 +1639,7 @@ class LeagueAnalyzer:
                 "ou_line": active_ou_line,
                 "ou_table": poisson_res["ou_table"],
             },
+            "contrarian": contrarian,
             "corners": corner_res,
             "markets": markets,
             "asian_handicap": {
@@ -1463,8 +1660,8 @@ class LeagueAnalyzer:
             "grade": grade,
             "rules": rules,
             "ml_explain": ml_explain,
-            "home_stats": self.tracker.get_team_summary(home),
-            "away_stats": self.tracker.get_team_summary(away),
+            "home_stats": home_summary,
+            "away_stats": away_summary,
             "h2h": self.tracker.get_h2h_records(home, away, limit=6),
         }
 

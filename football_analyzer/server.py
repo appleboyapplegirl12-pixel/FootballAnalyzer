@@ -213,6 +213,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         min_ev_pct = float((qs.get("min_ev") or ["-100"])[0])
         search = ((qs.get("q") or [""])[0]).strip().lower()
         only_odds = (qs.get("only_odds") or ["0"])[0] == "1"
+        parlay_only = (qs.get("parlay_only") or ["0"])[0] == "1"
 
         raw_fixtures = load_fixtures(league=league)
         results = []
@@ -250,6 +251,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             best_bet = analysis["best_value_bet"]
             best_ev_pct = (best_bet["ev"] * 100.0) if (best_bet and best_bet["ev"] is not None) else -999.0
             if min_ev_pct > -50 and best_ev_pct < min_ev_pct:
+                continue
+            if parlay_only and not analysis.get("contrarian", {}).get("parlay_safe", True):
                 continue
 
             results.append(

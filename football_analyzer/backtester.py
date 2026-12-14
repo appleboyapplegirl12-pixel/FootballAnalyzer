@@ -94,7 +94,9 @@ def run_walkforward_backtest(
         in_scope = idx >= warmup_matches and (season_filter == "ALL" or season_str == season_filter)
         if in_scope:
             p_elo = elo.predict_1x2(row.HomeTeam, row.AwayTeam)
-            poi_res = poisson.predict(row.HomeTeam, row.AwayTeam)
+            h_sum = tracker.get_team_summary(row.HomeTeam)
+            a_sum = tracker.get_team_summary(row.AwayTeam)
+            poi_res = poisson.predict(row.HomeTeam, row.AwayTeam, home_recent=h_sum, away_recent=a_sum)
             p_poi = poi_res["probs"]
             p_ml = ml.predict_1x2(feat)
 
@@ -167,11 +169,14 @@ def run_walkforward_backtest(
                         candidates.append(("1X2", sel, prob, odd, ev, prof_1u, "W" if won else "L"))
 
             if market in ("OU25", "ALL"):
-                for sel, prob, odd, won in [
-                    ("O25", poi_res["over_25"], oo25_v, tot_goals >= 3),
-                    ("U25", poi_res["under_25"], ou25_v, tot_goals <= 2),
+                fair_ou = devig_odds([oo25_v, ou25_v])
+                for sel, raw_prob, fair_mkt, odd, won in [
+                    ("O25", poi_res["over_25"], fair_ou[0], oo25_v, tot_goals >= 3),
+                    ("U25", poi_res["under_25"], fair_ou[1], ou25_v, tot_goals <= 2),
                 ]:
                     if odd is not None and min_odds <= odd <= max_odds:
+                        # 50% Model + 50% Market De-Vigged Implied Probability Blending
+                        prob = (0.50 * raw_prob + 0.50 * fair_mkt) if fair_mkt is not None else raw_prob
                         ev = prob * odd - 1.0
                         prof_1u = (odd - 1.0) if won else -1.0
                         candidates.append(("OU25", sel, prob, odd, ev, prof_1u, "W" if won else "L"))

@@ -131,51 +131,71 @@ def build_telegram_messages(
         ):
             value_picks.append(it)
 
+    # Split into Parlay-Safe picks vs Contrarian High-Volatility (single-only) picks
+    parlay_picks = [it for it in value_picks if it["analysis"].get("contrarian", {}).get("parlay_safe", True)]
+    volatile_picks = [it for it in value_picks if it["analysis"].get("contrarian", {}).get("is_volatile", False)]
+
     lines: list[str] = [
         f"⚽ <b>Football Quant 每日賽前簡報</b>",
         f"🕒 更新時間：<code>{_esc(now_hkt)}</code>",
-        f"📊 近 {days_window} 日賽程：<b>{len(items)}</b> 場 ｜ 價值訊號（EV≥{min_ev*100:.0f}%）：<b>{len(value_picks)}</b> 場",
+        f"📊 未來賽程：<b>{len(items)}</b> 場 ｜ 過關穩膽：<b>{len(parlay_picks)}</b> 場 ｜ 逆向單場：<b>{len(volatile_picks)}</b> 場",
     ]
     if dashboard_url:
-        lines.append(f"📱 <a href=\"{_esc(dashboard_url)}\">打開手機版互動 Dashboard（查波膽／自訂馬會賠率）</a>")
+        lines.append(f"📱 <a href=\"{_esc(dashboard_url)}\">打開手機版互動 Dashboard（查波膽／讓球／角球／自訂馬會賠率）</a>")
 
     lines.append("")
 
-    if value_picks:
-        lines.append("<b>💎 重點價值心水（賠率 1.35–5.00）</b>")
-        for idx, it in enumerate(value_picks[:max_picks], start=1):
-            an = it["analysis"]
-            bv = an["best_value_bet"]
-            ens = an["ensemble"]
-            g = an["goals"]
-            top_sc = g["top_scores"][0]["score"] if g["top_scores"] else "-"
-            tags = " / ".join(t["text"] for t in an["rules"]["tags"][:3])
-            dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
-            h_zh = to_zh(an["home_team"])
-            a_zh = to_zh(an["away_team"])
+    def _format_pick_line(idx: int, it: dict[str, Any], is_vol: bool = False) -> str:
+        an = it["analysis"]
+        bv = an["best_value_bet"]
+        ens = an["ensemble"]
+        g = an["goals"]
+        top_sc = g["top_scores"][0]["score"] if g["top_scores"] else "-"
+        tags = " / ".join(t["text"] for t in an["rules"]["tags"][:3])
+        dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
+        h_zh = to_zh(an["home_team"])
+        a_zh = to_zh(an["away_team"])
+        warn_txt = ""
+        if is_vol:
+            reason = an.get("contrarian", {}).get("reason", "")
+            warn_txt = f"\n   ⚠️ <i>逆向高波動（僅宜單場）：{_esc(reason)}</i>"
+        return (
+            f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> "
+            f"<i>({_esc(dt_label)})</i>\n"
+            f"   🎯 <b>{_esc(bv['label'])}</b> @{bv['book_odds']:.2f} "
+            f"(公平 {bv['fair_odds']:.2f}) ｜ <b>EV +{bv['ev']*100:.1f}%</b> ｜ 凱利 {bv['kelly_pct']:.1f}%\n"
+            f"   📈 勝平負 {ens['H']*100:.0f}%/{ens['D']*100:.0f}%/{ens['A']*100:.0f}% ｜ "
+            f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}% ｜ 波膽 {top_sc}\n"
+            f"   🏷️ {_esc(tags)}{warn_txt}"
+        )
 
-            lines.append(
-                f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> "
-                f"<i>({_esc(dt_label)})</i>\n"
-                f"   🎯 <b>{_esc(bv['label'])}</b> @{bv['book_odds']:.2f} "
-                f"(公平 {bv['fair_odds']:.2f}) ｜ <b>EV +{bv['ev']*100:.1f}%</b> ｜ 凱利 {bv['kelly_pct']:.1f}%\n"
-                f"   📈 勝平負 {ens['H']*100:.0f}%/{ens['D']*100:.0f}%/{ens['A']*100:.0f}% ｜ "
-                f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}% ｜ 波膽 {top_sc}\n"
-                f"   🏷️ {_esc(tags)}"
-            )
+    if parlay_picks:
+        lines.append("<b>🛡️ 過關穩膽價值推薦（已過濾逆向分歧）</b>")
+        for idx, it in enumerate(parlay_picks[:max_picks], start=1):
+            lines.append(_format_pick_line(idx, it, is_vol=False))
     else:
-        lines.append("目前未來數日暫無符合高 EV 門檻（賠率 1.35–5.00）的賽事。")
+        lines.append("目前未來數日暫無符合過關穩膽 EV 門檻（賠率 1.35–5.00）的賽事。")
 
-    # Add up to 3 high-confidence model picks (highest top_pick probability) if different
-    shown_keys = {(x["analysis"]["home_team"], x["analysis"]["away_team"]) for x in value_picks[:max_picks]}
+    if volatile_picks:
+        lines.append("")
+        lines.append("<b>⚠️ 逆向高波動（僅宜單場，已排除出過關清單）</b>")
+        for idx, it in enumerate(volatile_picks[:3], start=1):
+            lines.append(_format_pick_line(idx, it, is_vol=True))
+
+    # Add up to 3 high-confidence Parlay-Safe model picks (strictly excluding volatile matches)
+    shown_keys = {
+        (x["analysis"]["home_team"], x["analysis"]["away_team"])
+        for x in (parlay_picks[:max_picks] + volatile_picks[:3])
+    }
     conf_picks = [
         x for x in items
         if (x["analysis"]["home_team"], x["analysis"]["away_team"]) not in shown_keys
+        and x["analysis"].get("contrarian", {}).get("parlay_safe", True)
     ]
     conf_picks.sort(key=lambda x: x["analysis"]["top_pick"]["prob"], reverse=True)
     if conf_picks:
         lines.append("")
-        lines.append("<b>🔥 模型最高把握焦點</b>")
+        lines.append("<b>🔥 過關穩膽焦點（三子模型方向一致）</b>")
         for it in conf_picks[:3]:
             an = it["analysis"]
             g = an["goals"]
