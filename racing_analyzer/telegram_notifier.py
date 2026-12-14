@@ -6,6 +6,7 @@ import argparse
 import html
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -113,9 +114,27 @@ def send_telegram_messages(
                     [{"text": "🏇 打開手機版香港賽馬 Dashboard", "url": dashboard_url}]
                 ]
             }
-        resp = requests.post(url, json=payload, timeout=20)
-        if resp.status_code != 200:
-            print(f"Telegram send failed ({resp.status_code}): {resp.text}", file=sys.stderr)
+        sent = False
+        for attempt in range(1, 5):
+            try:
+                resp = requests.post(url, json=payload, timeout=25)
+                if resp.status_code == 200:
+                    sent = True
+                    break
+                print(
+                    f"Telegram send attempt {attempt}/4 failed ({resp.status_code}): {resp.text}",
+                    file=sys.stderr,
+                )
+                if resp.status_code not in (429, 500, 502, 503, 504):
+                    break
+            except requests.RequestException as exc:
+                print(
+                    f"Telegram network error attempt {attempt}/4: {exc}",
+                    file=sys.stderr,
+                )
+            if attempt < 4:
+                time.sleep(attempt * 2)
+        if not sent:
             all_ok = False
     return all_ok
 
