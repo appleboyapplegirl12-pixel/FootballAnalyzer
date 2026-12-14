@@ -2,6 +2,7 @@
 
 let RACING_DATA = null;
 let CURRENT_RACE_NO = 1;
+let CURRENT_EXOTIC_POOL = "PQ"; // Q | PQ | TCE | F4 | QTT
 // User-entered live HKJC Win odds per race: { [raceNo]: { [horseNo]: odd } }
 const LIVE_ODDS_BY_RACE = {};
 
@@ -158,6 +159,334 @@ function computeBlendedMarketForRace(race) {
     };
   }
   return out;
+}
+
+function selectExoticPool(poolCode) {
+  CURRENT_EXOTIC_POOL = poolCode;
+  renderRaceDetail(CURRENT_RACE_NO);
+}
+
+/* ---------------- Harville Exotic Pools Engine (Q / PQ / TCE / F4 / QTT) ---------------- */
+function getEffectiveWinProbs(race, liveMap) {
+  const runners = race.runners || [];
+  const raw = runners.map((r) => {
+    const lv = liveMap[r.horse_no];
+    return {
+      horse_no: r.horse_no,
+      horse_name: r.horse_name,
+      p: lv ? lv.blendedP : r.win_prob,
+      isBlended: Boolean(lv),
+    };
+  });
+  const tot = raw.reduce((a, b) => a + b.p, 0) || 1.0;
+  return raw
+    .map((x) => ({ ...x, p: x.p / tot }))
+    .sort((a, b) => b.p - a.p);
+}
+
+function harvilleOrd2(p1, p2) {
+  return p1 * (p2 / Math.max(1e-9, 1 - p1));
+}
+
+function harvilleOrd3(p1, p2, p3) {
+  const d1 = Math.max(1e-9, 1 - p1);
+  const d2 = Math.max(1e-9, 1 - p1 - p2);
+  return p1 * (p2 / d1) * (p3 / d2);
+}
+
+function harvilleOrd4(p1, p2, p3, p4) {
+  const d1 = Math.max(1e-9, 1 - p1);
+  const d2 = Math.max(1e-9, 1 - p1 - p2);
+  const d3 = Math.max(1e-9, 1 - p1 - p2 - p3);
+  return p1 * (p2 / d1) * (p3 / d2) * (p4 / d3);
+}
+
+function permsOf(arr) {
+  if (arr.length <= 1) return [arr];
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const rest = arr.slice(0, i).concat(arr.slice(i + 1));
+    for (const p of permsOf(rest)) out.push([arr[i], ...p]);
+  }
+  return out;
+}
+
+function computeExoticPools(race, liveMap) {
+  const eff = getEffectiveWinProbs(race, liveMap);
+  const n = eff.length;
+  const anyBlended = eff.some((x) => x.isBlended);
+  const top6 = eff.slice(0, Math.min(6, n));
+  const top5 = eff.slice(0, Math.min(5, n));
+
+  // 1. Quinella (連贏 Q): exact Top 2 any order
+  const qList = [];
+  for (let i = 0; i < top6.length; i++) {
+    for (let j = i + 1; j < top6.length; j++) {
+      const a = top6[i], b = top6[j];
+      const prob = harvilleOrd2(a.p, b.p) + harvilleOrd2(b.p, a.p);
+      qList.push({
+        label: `#${a.horse_no} ${a.horse_name} ＋ #${b.horse_no} ${b.horse_name}`,
+        nos: [a.horse_no, b.horse_no],
+        prob,
+      });
+    }
+  }
+  qList.sort((a, b) => b.prob - a.prob);
+
+  // 2. Quinella Place (位置 Q PQ): both in Top 3 (if n >= 8) else Top 2
+  const pqList = [];
+  for (let i = 0; i < top6.length; i++) {
+    for (let j = i + 1; j < top6.length; j++) {
+      const a = top6[i], b = top6[j];
+      let prob = 0;
+      if (n < 8) {
+        prob = harvilleOrd2(a.p, b.p) + harvilleOrd2(b.p, a.p);
+      } else {
+        for (let k = 0; k < n; k++) {
+          const c = eff[k];
+          if (c.horse_no === a.horse_no || c.horse_no === b.horse_no) continue;
+          prob +=
+            harvilleOrd3(a.p, b.p, c.p) +
+            harvilleOrd3(b.p, a.p, c.p) +
+            harvilleOrd3(a.p, c.p, b.p) +
+            harvilleOrd3(b.p, c.p, a.p) +
+            harvilleOrd3(c.p, a.p, b.p) +
+            harvilleOrd3(c.p, b.p, a.p);
+        }
+      }
+      pqList.push({
+        label: `#${a.horse_no} ${a.horse_name} ＋ #${b.horse_no} ${b.horse_name}`,
+        nos: [a.horse_no, b.horse_no],
+        prob: Math.min(0.95, prob),
+      });
+    }
+  }
+  pqList.sort((a, b) => b.prob - a.prob);
+
+  // 3. Tierce (三重彩 TCE): exact order 1st -> 2nd -> 3rd
+  const tceList = [];
+  for (let i = 0; i < top5.length; i++) {
+    for (let j = 0; j < top5.length; j++) {
+      if (j === i) continue;
+      for (let k = 0; k < top5.length; k++) {
+        if (k === i || k === j) continue;
+        const a = top5[i], b = top5[j], c = top5[k];
+        tceList.push({
+          label: `#${a.horse_no} ${a.horse_name} → #${b.horse_no} ${b.horse_name} → #${c.horse_no} ${c.horse_name}`,
+          prob: harvilleOrd3(a.p, b.p, c.p),
+        });
+      }
+    }
+  }
+  tceList.sort((a, b) => b.prob - a.prob);
+
+  // 4. First 4 (四連環 F4): exact Top 4 any order
+  const f4List = [];
+  const f4Cands = eff.slice(0, Math.min(6, n));
+  for (let i = 0; i < f4Cands.length; i++) {
+    for (let j = i + 1; j < f4Cands.length; j++) {
+      for (let k = j + 1; k < f4Cands.length; k++) {
+        for (let m = k + 1; m < f4Cands.length; m++) {
+          const quad = [f4Cands[i], f4Cands[j], f4Cands[k], f4Cands[m]];
+          let prob = 0;
+          for (const perm of permsOf(quad)) {
+            prob += harvilleOrd4(perm[0].p, perm[1].p, perm[2].p, perm[3].p);
+          }
+          f4List.push({
+            label: quad.map((x) => `#${x.horse_no} ${x.horse_name}`).join(" ＋ "),
+            prob,
+          });
+        }
+      }
+    }
+  }
+  f4List.sort((a, b) => b.prob - a.prob);
+
+  // 5. Quartet (四重彩 QTT): exact order 1st -> 2nd -> 3rd -> 4th
+  const qttList = [];
+  const qttCands = eff.slice(0, Math.min(5, n));
+  for (let i = 0; i < qttCands.length; i++) {
+    for (let j = 0; j < qttCands.length; j++) {
+      if (j === i) continue;
+      for (let k = 0; k < qttCands.length; k++) {
+        if (k === i || k === j) continue;
+        for (let m = 0; m < qttCands.length; m++) {
+          if (m === i || m === j || m === k) continue;
+          const a = qttCands[i], b = qttCands[j], c = qttCands[k], d = qttCands[m];
+          qttList.push({
+            label: `#${a.horse_no} ${a.horse_name} → #${b.horse_no} ${b.horse_name} → #${c.horse_no} ${c.horse_name} → #${d.horse_no} ${d.horse_name}`,
+            prob: harvilleOrd4(a.p, b.p, c.p, d.p),
+          });
+        }
+      }
+    }
+  }
+  qttList.sort((a, b) => b.prob - a.prob);
+
+  // Smart Ticket Suggestions (膽拖 / 複式) with exact combined hit probabilities
+  const h = eff;
+  const sumOrd3 = (list3) => list3.reduce((acc, [a, b, c]) => acc + harvilleOrd3(a.p, b.p, c.p), 0);
+  const sumOrd4 = (list4) => list4.reduce((acc, [a, b, c, d]) => acc + harvilleOrd4(a.p, b.p, c.p, d.p), 0);
+
+  // Helper: Banker + 3 legs Q hit prob
+  const qBanker3 = n >= 4 ? [1, 2, 3].reduce((acc, idx) => acc + harvilleOrd2(h[0].p, h[idx].p) + harvilleOrd2(h[idx].p, h[0].p), 0) : 0;
+  // Helper: 4-horse boxed Q (6 bets)
+  let qBox4 = 0;
+  if (n >= 4) {
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) qBox4 += harvilleOrd2(h[i].p, h[j].p) + harvilleOrd2(h[j].p, h[i].p);
+  }
+  // Helper: PQ Banker + 3 legs (probability Banker finishes top 3 AND >=1 of legs finishes top 3)
+  let pqBanker3 = 0;
+  if (n >= 4) {
+    const legSet = new Set([h[1].horse_no, h[2].horse_no, h[3].horse_no]);
+    if (n < 8) {
+      pqBanker3 = qBanker3;
+    } else {
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          if (j === i) continue;
+          for (let k = 0; k < n; k++) {
+            if (k === i || k === j) continue;
+            const trio = [eff[i].horse_no, eff[j].horse_no, eff[k].horse_no];
+            if (trio.includes(h[0].horse_no) && trio.some((x) => legSet.has(x))) {
+              pqBanker3 += harvilleOrd3(eff[i].p, eff[j].p, eff[k].p);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Helper: TCE 1st-place Banker + 4 legs (12 bets) & 4-horse box (24 bets)
+  let tceBanker4 = 0, tceBox4 = 0;
+  if (n >= 5) {
+    const legs = [h[1], h[2], h[3], h[4]];
+    const tList = [];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) tList.push([h[0], legs[i], legs[j]]);
+    tceBanker4 = sumOrd3(tList);
+  }
+  if (n >= 4) {
+    tceBox4 = sumOrd3(permsOf([h[0], h[1], h[2], h[3]]).map((p) => p.slice(0, 3)));
+  }
+
+  // Helper: F4 1 Banker + 4 legs (4 bets) & 5-horse box (5 bets)
+  let f4Banker4 = 0, f4Box5 = 0;
+  if (n >= 5) {
+    const legs = [h[1], h[2], h[3], h[4]];
+    for (let omit = 0; omit < 4; omit++) {
+      const quad = [h[0], ...legs.filter((_, idx) => idx !== omit)];
+      f4Banker4 += sumOrd4(permsOf(quad));
+    }
+    const five = [h[0], h[1], h[2], h[3], h[4]];
+    for (let omit = 0; omit < 5; omit++) {
+      const quad = five.filter((_, idx) => idx !== omit);
+      f4Box5 += sumOrd4(permsOf(quad));
+    }
+  }
+
+  // Helper: QTT 1st-place Banker + 4 legs (24 bets) & 4-horse box (24 bets)
+  let qttBanker4 = 0, qttBox4 = 0;
+  if (n >= 5) {
+    const legs = [h[1], h[2], h[3], h[4]];
+    const qList4 = [];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (j !== i) for (let k = 0; k < 4; k++) if (k !== i && k !== j) qList4.push([h[0], legs[i], legs[j], legs[k]]);
+    qttBanker4 = sumOrd4(qList4);
+  }
+  if (n >= 4) {
+    qttBox4 = sumOrd4(permsOf([h[0], h[1], h[2], h[3]]));
+  }
+
+  const fmtH = (arr) => arr.map((x) => `#${x.horse_no} ${x.horse_name}`).join("、");
+  const tickets = {
+    Q: n >= 4 ? [
+      { title: "膽拖 3 腳（3 注 · $30）", picks: `#${h[0].horse_no} ${h[0].horse_name} 膽拖 ${fmtH(h.slice(1, 4))}`, prob: qBanker3 },
+      { title: "4 匹複式（6 注 · $60）", picks: fmtH(h.slice(0, 4)), prob: qBox4 },
+    ] : [],
+    PQ: n >= 4 ? [
+      { title: "位置Q 膽拖 3 腳（3 注 · $30）", picks: `#${h[0].horse_no} ${h[0].horse_name} 膽拖 ${fmtH(h.slice(1, 4))}`, prob: pqBanker3 },
+      { title: "最穩雙膽配搭（1 注 · $10）", picks: pqList[0]?.label || "-", prob: pqList[0]?.prob || 0 },
+    ] : [],
+    TCE: n >= 5 ? [
+      { title: "頭馬單膽拖 4 腳（12 注 · $120，彈性 $1/注 = $12）", picks: `第1名 #${h[0].horse_no} ${h[0].horse_name} → 2/3名 ${fmtH(h.slice(1, 5))}`, prob: tceBanker4 },
+      { title: "4 匹複式三重彩（24 注 · $240，彈性 $1/注 = $24）", picks: fmtH(h.slice(0, 4)), prob: tceBox4 },
+    ] : [],
+    F4: n >= 5 ? [
+      { title: "四連環 1 膽拖 4 腳（4 注 · $40）", picks: `#${h[0].horse_no} ${h[0].horse_name} 膽拖 ${fmtH(h.slice(1, 5))}`, prob: f4Banker4 },
+      { title: "5 匹複式四連環（5 注 · $50）", picks: fmtH(h.slice(0, 5)), prob: f4Box5 },
+    ] : [],
+    QTT: n >= 5 ? [
+      { title: "頭馬單膽拖 4 腳（24 注 · 彈性 $1/注 = $24）", picks: `第1名 #${h[0].horse_no} ${h[0].horse_name} → 2/3/4名 ${fmtH(h.slice(1, 5))}`, prob: qttBanker4 },
+      { title: "4 匹複式四重彩（24 注 · 彈性 $1/注 = $24）", picks: fmtH(h.slice(0, 4)), prob: qttBox4 },
+    ] : [],
+  };
+
+  return {
+    anyBlended,
+    pools: { Q: qList.slice(0, 5), PQ: pqList.slice(0, 5), TCE: tceList.slice(0, 5), F4: f4List.slice(0, 5), QTT: qttList.slice(0, 5) },
+    tickets,
+  };
+}
+
+function renderExoticSection(race, liveMap) {
+  const ex = computeExoticPools(race, liveMap);
+  const meta = {
+    PQ: { name: "位置 Q (PQ)", desc: "兩匹馬同時跑入前 3 名（不分次序）" },
+    Q: { name: "連贏 (Q)", desc: "兩匹馬包辦冠亞軍（不分次序）" },
+    TCE: { name: "三重彩 (TCE)", desc: "順序命中冠、亞、季軍" },
+    F4: { name: "四連環 (F4)", desc: "四匹馬包辦前 4 名（不分次序）" },
+    QTT: { name: "四重彩 (QTT)", desc: "順序命中前 4 名（馬會支援彈性 $1/注）" },
+  };
+  const cur = meta[CURRENT_EXOTIC_POOL] || meta.PQ;
+  const rows = ex.pools[CURRENT_EXOTIC_POOL] || [];
+  const tks = ex.tickets[CURRENT_EXOTIC_POOL] || [];
+
+  const tabBtns = Object.entries(meta)
+    .map(
+      ([k, v]) => `<button type="button" class="exotic-btn ${k === CURRENT_EXOTIC_POOL ? "active" : ""}" onclick="selectExoticPool('${k}')">${v.name}</button>`
+    )
+    .join("");
+
+  const tkHtml = tks
+    .map(
+      (t) => `<div class="ticket-box">
+        <div style="font-weight:700; color:var(--gold); margin-bottom:4px;">🎟️ ${esc(t.title)}</div>
+        <div style="margin-bottom:4px;">${esc(t.picks)}</div>
+        <div class="text-pos">組合總命中率：<b>${pct(t.prob, 1)}</b>（公平回報約 ${(1 / Math.max(t.prob, 0.001)).toFixed(1)} 倍）</div>
+      </div>`
+    )
+    .join("");
+
+  const trs = rows
+    .map(
+      (r, idx) => `<tr>
+        <td class="text-muted">${idx + 1}</td>
+        <td><b>${esc(r.label)}</b></td>
+        <td class="text-pos"><b>${pct(r.prob, 2)}</b></td>
+        <td class="text-gold"><b>$${Math.round(10 / Math.max(r.prob, 0.0001)).toLocaleString()}</b> <span class="text-muted" style="font-size:11px;">(${(1 / Math.max(r.prob, 0.0001)).toFixed(1)}x)</span></td>
+      </tr>`
+    )
+    .join("");
+
+  return `
+    <div class="card">
+      <div class="card-title" style="flex-wrap:wrap;">
+        <span>🎯 進階彩池組合引擎（連贏 / 位置Q / 三重彩 / 四連環 / 四重彩）</span>
+        <span class="tag ${ex.anyBlended ? "tag-emerald" : "tag-slate"}">${ex.anyBlended ? "已連動臨場 50/50 融合賠率" : "純排位模型推算（入臨場獨贏可自動重算）"}</span>
+      </div>
+      <div class="exotic-tabs">${tabBtns}</div>
+      <div class="text-muted" style="font-size:12px; margin-bottom:10px;">
+        <b>${cur.name}</b>：${cur.desc}
+      </div>
+      ${tkHtml ? `<div class="ticket-grid">${tkHtml}</div>` : ""}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Top 5 精選單式組合</th><th>Harville 命中率</th><th>理論公平派彩（每 $10）</th></tr>
+          </thead>
+          <tbody>${trs || `<tr><td colspan="4" class="empty-state">參賽馬匹數不足</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>`;
 }
 
 function renderRaceDetail(raceNo) {
@@ -320,6 +649,8 @@ function renderRaceDetail(raceNo) {
       <div class="card-title">⚡ 步速形勢分佈圖 － ${esc(race.pace?.type)}（${esc(race.pace?.hint)}）</div>
       <div class="pace-grid">${paceCols}</div>
     </div>
+
+    ${renderExoticSection(race, liveMap)}
   `;
 }
 
