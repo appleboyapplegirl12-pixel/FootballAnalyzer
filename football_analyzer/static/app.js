@@ -479,6 +479,90 @@ function predictCornersJS(league, home, away, cornerLine = null, oddsCO = null, 
   };
 }
 
+function blendMarketEvalJS(evObj, bookOdds, fairMarketProb, modelWeight = 0.50) {
+  const out = { ...evObj, raw_model_prob: evObj.eff_prob, blended: false };
+  if (fairMarketProb === null || fairMarketProb === undefined || !bookOdds || bookOdds <= 1.0) {
+    return out;
+  }
+  const blendedP = clamp(modelWeight * evObj.eff_prob + (1.0 - modelWeight) * fairMarketProb, 0.01, 0.99);
+  const pPush = Number(evObj.p_push || 0);
+  const activeMass = Math.max(0.05, 1.0 - pPush);
+  const blendedEv = activeMass * (blendedP * bookOdds - 1.0);
+  const blendedFair = 1.0 / blendedP;
+  const kellyPct = blendedEv > 0
+    ? Math.min(0.05, (blendedEv / (bookOdds - 1.0)) * 0.25) * 100.0
+    : 0;
+  return {
+    ...out,
+    eff_prob: Number(blendedP.toFixed(4)),
+    fair_odds: Number(blendedFair.toFixed(2)),
+    ev: Number(blendedEv.toFixed(4)),
+    kelly_pct: Number(kellyPct.toFixed(2)),
+    blended: true,
+  };
+}
+
+function checkContrarianFilterJS(bestBet, submodels, xgTotal, oddsO, oddsU, oddsH, oddsA) {
+  const topOf = (obj) => ["H", "D", "A"].reduce((a, b) => ((obj?.[b] || 0) > (obj?.[a] || 0) ? b : a), "H");
+  const topP = topOf(submodels?.poisson);
+  const topE = topOf(submodels?.elo);
+  const topM = topOf(submodels?.ml);
+  const unanimous = topP === topE && topE === topM;
+
+  if (!bestBet) {
+    return { is_contrarian: false, is_volatile: false, parlay_safe: unanimous, submodels_unanimous: unanimous, reason: "" };
+  }
+
+  const mtype = bestBet.market || "";
+  const sel = bestBet.selection || "";
+  const impP = bestBet.implied_prob;
+  let isContrarian = false;
+  const reasons = [];
+
+  if (mtype === "OU") {
+    if (sel === "U_GL" && ((oddsO && oddsO < 1.85) || (impP !== null && impP < 0.46))) {
+      isContrarian = true;
+      reasons.push("逆莊家低水大球");
+    } else if (sel === "O_GL" && ((oddsU && oddsU < 1.85) || (impP !== null && impP < 0.46))) {
+      isContrarian = true;
+      reasons.push("逆莊家低水小球");
+    }
+  } else if (mtype === "1X2") {
+    if (sel === "H" && oddsA && oddsA < 1.85) {
+      isContrarian = true;
+      reasons.push("逆莊家客勝低水");
+    } else if (sel === "A" && oddsH && oddsH < 1.85) {
+      isContrarian = true;
+      reasons.push("逆莊家主勝低水");
+    } else if (sel === "D" && ((oddsH && oddsH < 1.75) || (oddsA && oddsA < 1.75))) {
+      isContrarian = true;
+      reasons.push("逆莊家低水強隊買和");
+    }
+  } else if (mtype === "AH" && impP !== null && impP < 0.46) {
+    isContrarian = true;
+    reasons.push("逆讓球盤低水方向");
+  }
+
+  let isVolatile = false;
+  if (isContrarian) {
+    if (!unanimous) {
+      isVolatile = true;
+      reasons.push("三子模型存在分歧");
+    }
+    if (xgTotal > 2.4) {
+      isVolatile = true;
+      reasons.push(`預期總入球 ${xgTotal.toFixed(2)} > 2.4`);
+    }
+  }
+  return {
+    is_contrarian: isContrarian,
+    is_volatile: isVolatile,
+    parlay_safe: !isVolatile,
+    submodels_unanimous: unanimous,
+    reason: reasons.join("；"),
+  };
+}
+
 function rebuildMarketsAndEV(
   baseAnalysis, oddsH, oddsD, oddsA, oddsO, oddsU,
   ouLine = 2.5, ahLine = null, oddsAHH = null, oddsAHA = null,
@@ -515,10 +599,12 @@ function rebuildMarketsAndEV(
     };
   });
 
-  // Flexible Over/Under Goals (supports 1.5 to 4.0 every 0.25)
+  // Flexible Over/Under Goals with 50% Model + 50% De-Vigged Market Blending
   const activeOuLine = ouLine !== null ? Number(ouLine) : 2.5;
-  const ouO = evalOverUnderJS(mat, activeOuLine, "O", oddsO);
-  const ouU = evalOverUnderJS(mat, activeOuLine, "U", oddsU);
+  const rawOuO = evalOverUnderJS(mat, activeOuLine, "O", oddsO);
+  const rawOuU = evalOverUnderJS(mat, activeOuLine, "U", oddsU);
+  const ouO = blendMarketEvalJS(rawOuO, oddsO, fairOU[0], 0.50);
+  const ouU = blendMarketEvalJS(rawOuU, oddsU, fairOU[1], 0.50);
   const ouLbl = formatOuZh(activeOuLine);
   for (const [code, label, evObj, bookO, fairP] of [
     ["O_GL", `大球 > ${ouLbl}`, ouO, oddsO, fairOU[0]],
@@ -529,6 +615,8 @@ function rebuildMarketsAndEV(
       selection: code,
       label,
       model_prob: evObj.eff_prob,
+      raw_model_prob: evObj.raw_model_prob ?? evObj.eff_prob,
+      market_blended: Boolean(evObj.blended),
       fair_odds: evObj.fair_odds,
       book_odds: bookO ? Number(bookO.toFixed(2)) : null,
       implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
@@ -539,6 +627,14 @@ function rebuildMarketsAndEV(
   }
   an.goals.ou_line = activeOuLine;
   an.goals.ou_table = buildOuTableJS(mat);
+  an.goals.xg_total = Number((g.xg_home + g.xg_away).toFixed(2));
+  an.goals.ou_blended = Boolean(ouO.blended);
+  if (Math.abs(activeOuLine - 2.5) < 0.01 && ouO.blended) {
+    an.goals.raw_over_25 = rawOuO.eff_prob;
+    an.goals.raw_under_25 = rawOuU.eff_prob;
+    an.goals.over_25 = ouO.eff_prob;
+    an.goals.under_25 = ouU.eff_prob;
+  }
 
   // Asian Handicap markets from 6x6 score matrix
   const { centerQ, table } = buildAhLinesTableJS(mat, g.xg_home, g.xg_away);
@@ -602,6 +698,25 @@ function rebuildMarketsAndEV(
 
   const vbs = an.markets.filter((m) => m.ev !== null && m.ev > 0).sort((a, b) => b.ev - a.ev);
   an.best_value_bet = vbs[0] || null;
+  an.contrarian = checkContrarianFilterJS(
+    an.best_value_bet,
+    an.submodels,
+    Number((g.xg_home + g.xg_away).toFixed(2)),
+    oddsO,
+    oddsU,
+    oddsH,
+    oddsA
+  );
+  // Sync Contrarian / Parlay-Safe tags dynamically when user enters custom odds
+  const cleanTags = (an.rules?.tags || []).filter(
+    (t) => !t.text.includes("逆向高波動") && !t.text.includes("過關穩膽")
+  );
+  if (an.contrarian.is_volatile) {
+    cleanTags.unshift({ text: "⚠️ 逆向高波動（僅宜單場）", tone: "rose" });
+  } else if (an.contrarian.parlay_safe && an.best_value_bet && an.best_value_bet.ev >= 0.02) {
+    cleanTags.push({ text: "🛡️ 過關穩膽", tone: "emerald" });
+  }
+  if (an.rules) an.rules.tags = cleanTags.slice(0, 6);
   return an;
 }
 
@@ -627,8 +742,18 @@ function simulateStaticMatch(
   }
   const ht = model.teams[home];
   const at = model.teams[away];
-  const lamH = clamp(model.avg_home_goals * ht.att * at.def, 0.25, 4.2);
-  const lamA = clamp(model.avg_away_goals * at.att * ht.def, 0.20, 3.8);
+  const lamHStruct = clamp(model.avg_home_goals * ht.att * at.def, 0.25, 4.2);
+  const lamAStruct = clamp(model.avg_away_goals * at.att * ht.def, 0.20, 3.8);
+
+  // 60% Recent-5-match scoring/conceding tempo + 40% structural Dixon-Coles xG
+  const avgG = Math.max(0.5, 0.5 * (model.avg_home_goals + model.avg_away_goals));
+  const homeBoost = model.avg_home_goals / avgG;
+  const awayBoost = model.avg_away_goals / avgG;
+  const hasRec = ht.gf5 !== undefined && at.gf5 !== undefined;
+  const lamHRec = hasRec ? clamp(0.5 * (ht.gf5 + at.ga5) * homeBoost, 0.25, 4.5) : lamHStruct;
+  const lamARec = hasRec ? clamp(0.5 * (at.gf5 + ht.ga5) * awayBoost, 0.20, 4.2) : lamAStruct;
+  const lamH = hasRec ? clamp(0.60 * lamHRec + 0.40 * lamHStruct, 0.25, 4.3) : lamHStruct;
+  const lamA = hasRec ? clamp(0.60 * lamARec + 0.40 * lamAStruct, 0.20, 4.0) : lamAStruct;
 
   const mg = 6;
   const matrix = Array.from({ length: mg + 1 }, () => Array(mg + 1).fill(0));
@@ -826,6 +951,7 @@ async function loadFixtures() {
   const minEv = Number(document.getElementById("filter-min-ev").value);
   const q = document.getElementById("filter-search").value.trim().toLowerCase();
   const onlyOdds = document.getElementById("filter-only-odds").checked;
+  const parlayOnly = document.getElementById("filter-parlay-only")?.checked || false;
 
   const container = document.getElementById("fixtures-container");
   if (!STATIC_SNAPSHOT) {
@@ -848,13 +974,14 @@ async function loadFixtures() {
           return false;
         }
         if (onlyOdds && !(item.odds?.H && item.odds?.D && item.odds?.A)) return false;
+        if (parlayOnly && an.contrarian && !an.contrarian.parlay_safe) return false;
         const bv = an.best_value_bet;
         const evPct = bv && bv.ev !== null ? bv.ev * 100.0 : -999;
         if (minEv > -50 && evPct < minEv) return false;
         return true;
       });
     } else {
-      const url = `/api/fixtures?league=${encodeURIComponent(league)}&min_ev=${encodeURIComponent(minEv)}&q=${encodeURIComponent(q)}&only_odds=${onlyOdds ? "1" : "0"}`;
+      const url = `/api/fixtures?league=${encodeURIComponent(league)}&min_ev=${encodeURIComponent(minEv)}&q=${encodeURIComponent(q)}&only_odds=${onlyOdds ? "1" : "0"}&parlay_only=${parlayOnly ? "1" : "0"}`;
       const data = await apiGet(url);
       list = data.fixtures || [];
     }
@@ -903,17 +1030,29 @@ function renderFixtureCard(item, idx) {
   const oddsD = item.odds.D ? `@${item.odds.D.toFixed(2)}` : "";
   const oddsA = item.odds.A ? `@${item.odds.A.toFixed(2)}` : "";
 
+  const isVol = Boolean(an.contrarian?.is_volatile);
   const bannerHtml = hasVal
-    ? `<div class="value-banner">
-         <div>
-           <b class="text-pos">💎 價值訊號：${esc(bv.label)}</b>
-           <span class="text-muted"> @${bv.book_odds.toFixed(2)}（模型公平 ${bv.fair_odds.toFixed(2)}）</span>
-         </div>
-         <div>
-           <span class="text-gold">EV ${signedPct(bv.ev, 1)}</span>
-           <span class="text-muted"> | 凱利 ${bv.kelly_pct.toFixed(1)}%</span>
-         </div>
-       </div>`
+    ? isVol
+      ? `<div class="value-banner" style="background:var(--rose-bg); border-color:rgba(244,63,94,0.45);">
+           <div>
+             <b class="text-neg">⚠️ 逆向高波動（僅宜單場）：${esc(bv.label)}</b>
+             <span class="text-muted"> @${bv.book_odds.toFixed(2)}（${esc(an.contrarian.reason || "逆市場分歧")}）</span>
+           </div>
+           <div>
+             <span class="text-gold">EV ${signedPct(bv.ev, 1)}</span>
+             <span class="text-muted"> | 凱利 ${bv.kelly_pct.toFixed(1)}%</span>
+           </div>
+         </div>`
+      : `<div class="value-banner">
+           <div>
+             <b class="text-pos">💎 價值訊號：${esc(bv.label)}</b>
+             <span class="text-muted"> @${bv.book_odds.toFixed(2)}（模型公平 ${bv.fair_odds.toFixed(2)}）</span>
+           </div>
+           <div>
+             <span class="text-gold">EV ${signedPct(bv.ev, 1)}</span>
+             <span class="text-muted"> | 凱利 ${bv.kelly_pct.toFixed(1)}%</span>
+           </div>
+         </div>`
     : `<div class="value-banner neutral">
          <span>模型傾向：<b>${esc(an.top_pick.label)}</b> (${pct(an.top_pick.prob)})</span>
          <span>${item.odds.H ? "莊家賠率暫無明顯溢價" : "未附賠率 — 點擊下方手動輸入"}</span>
@@ -1178,10 +1317,13 @@ function renderDetailedAnalysis(an) {
   const mktRows = (an.markets || [])
     .map((m) => {
       const evCls = m.ev === null ? "text-muted" : (m.ev > 0 ? "text-pos" : "text-neg");
+      const blendNote = m.market_blended
+        ? `<div class="text-muted" style="font-size:10px;">50/50市場融合（純模型 ${pct(m.raw_model_prob)}）</div>`
+        : "";
       return `
         <tr>
-          <td><b>${esc(m.label)}</b></td>
-          <td>${pct(m.model_prob)}</td>
+          <td><b>${esc(m.label)}</b>${blendNote}</td>
+          <td><b>${pct(m.model_prob)}</b></td>
           <td>${m.fair_odds.toFixed(2)}</td>
           <td>${m.book_odds ? m.book_odds.toFixed(2) : "-"}</td>
           <td>${m.implied_prob ? pct(m.implied_prob) : "-"}</td>
@@ -1329,7 +1471,20 @@ function renderDetailedAnalysis(an) {
     </div>
 
     <div class="card">
-      <div class="card-title">💰 全盤口價值分析 (1X2 / 大小球 / 亞洲讓球盤 / 角球 &amp; 1/4 凱利)</div>
+      <div class="card-title">💰 全盤口價值分析 (1X2 / 50-50市場融合大小球 / 亞洲讓球盤 / 角球)</div>
+      ${
+        an.contrarian?.is_volatile
+          ? `<div class="value-banner" style="margin-bottom:12px; background:var(--rose-bg); border-color:rgba(244,63,94,0.45);">
+               <span><b class="text-neg">⚠️ 逆向高波動（僅宜單場，已排除出過關穩膽清單）</b></span>
+               <span class="text-muted">原因：${esc(an.contrarian.reason)}</span>
+             </div>`
+          : an.contrarian?.parlay_safe && an.best_value_bet
+            ? `<div class="value-banner" style="margin-bottom:12px;">
+                 <span><b class="text-pos">🛡️ 過關穩膽檢驗通過</b>（非高波動逆市場／子模型無明顯衝突）</span>
+                 <span class="text-muted">預期總入球 ${(g.xg_home + g.xg_away).toFixed(2)} 球</span>
+               </div>`
+            : ""
+      }
       <div class="table-wrap">
         <table>
           <thead>

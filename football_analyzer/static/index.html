@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=6" />
+  <link rel="stylesheet" href="static/styles.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -93,6 +93,10 @@
         <label class="field checkbox-field">
           <input id="filter-only-odds" type="checkbox" onchange="loadFixtures()" />
           <span>僅顯示有莊家賠率</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-parlay-only" type="checkbox" onchange="loadFixtures()" />
+          <span>🛡️ 僅過關穩膽（排除逆向高波動）</span>
         </label>
       </div>
 
@@ -347,6 +351,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=6"></script>
+  <script src="static/app.js?v=7"></script>
 </body>
 </html>
