@@ -1,21 +1,34 @@
-name: Football Quant Daily Analysis & Mobile Dashboard
+name: Football & HKJC Racing Daily Quant System
 
 on:
   schedule:
-    # 排程一（每日香港時間 11:53，避開 12:00 整點尖峰降低 GitHub 丟包）
+    # 足球排程一（每日香港時間 11:53）
     - cron: "53 3 * * *"
-    # 排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17 開波前更新）
+    # 足球排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17）
     - cron: "17 11 * * 0,2,3,4,6"
+    # 賽馬排程一（週三跑馬地夜賽開跑前：香港時間 18:13）
+    - cron: "13 10 * * 3"
+    # 賽馬排程二（週六／日沙田日賽開跑前：香港時間 10:13）
+    - cron: "13 2 * * 0,6"
 
   workflow_dispatch:
     inputs:
+      target:
+        description: "選擇推送目標（both / football / racing）"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - football
+          - racing
       send_telegram:
         description: "是否推送簡報去 Telegram"
         required: true
         default: true
         type: boolean
       min_ev:
-        description: "Telegram 價值投注最低 EV 門檻（例如 0.06 = +6%）"
+        description: "足球 Telegram 最低 EV 門檻（例如 0.06 = +6%）"
         required: false
         default: "0.06"
         type: string
@@ -26,7 +39,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "football-pages"
+  group: "quant-pages"
   cancel-in-progress: false
 
 jobs:
@@ -48,14 +61,19 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install lxml
 
-      - name: Refresh football data & build mobile static dashboard
+      - name: Build Football Dashboard (/)
         run: python football_analyzer/build_static_site.py --refresh --output football_analyzer/dist
+
+      - name: Build HKJC Horse Racing Dashboard (/racing/)
+        continue-on-error: true
+        run: python racing_analyzer/build_static_site.py --refresh --max-meetings 10 --output football_analyzer/dist/racing
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload GitHub Pages artifact
+      - name: Upload unified GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: football_analyzer/dist
@@ -63,8 +81,10 @@ jobs:
       - name: Upload cached data for Telegram job
         uses: actions/upload-artifact@v4
         with:
-          name: football-data-cache
-          path: football_analyzer/data
+          name: quant-data-cache
+          path: |
+            football_analyzer/data
+            racing_analyzer/data
           retention-days: 1
 
   deploy-pages:
@@ -94,21 +114,35 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt lxml
 
-      - name: Download refreshed football data
+      - name: Download refreshed data cache
         uses: actions/download-artifact@v4
         with:
-          name: football-data-cache
-          path: football_analyzer/data
+          name: quant-data-cache
+          path: .
 
       - name: Wait briefly for GitHub Pages CDN propagation
         run: sleep 8
 
-      - name: Send Telegram Daily Football Briefing
+      - name: Send Football Telegram Briefing
+        if: >
+          (github.event_name == 'schedule' && (github.event.schedule == '53 3 * * *' || github.event.schedule == '17 11 * * 0,2,3,4,6')) ||
+          (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'football'))
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/?r=${{ github.run_id }}
           MIN_EV: ${{ inputs.min_ev || '0.06' }}
         run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
+
+      - name: Send HKJC Horse Racing Telegram Briefing
+        if: >
+          (github.event_name == 'schedule' && (github.event.schedule == '13 10 * * 3' || github.event.schedule == '13 2 * * 0,6')) ||
+          (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'racing'))
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/racing/?r=${{ github.run_id }}
+        run: python racing_analyzer/telegram_notifier.py
