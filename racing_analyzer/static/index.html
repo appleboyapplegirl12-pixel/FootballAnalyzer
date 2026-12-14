@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="HKJC Quant" />
+  <title>HKJC Racing Quant — 香港賽馬自動分析系統</title>
+  <link rel="stylesheet" href="../static/styles.css?v=10" />
+  <style>
+    .race-pills {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      padding: 4px 0 12px;
+      margin-bottom: 10px;
+    }
+    .race-pills::-webkit-scrollbar { display: none; }
+    .race-pill {
+      flex: 0 0 auto;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .race-pill.active {
+      background: linear-gradient(135deg, #f59e0b, #10b981);
+      color: #04131c;
+      border-color: transparent;
+    }
+    .pace-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .pace-col {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .pace-col-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .pace-horse {
+      font-size: 12px;
+      padding: 3px 6px;
+      margin-bottom: 4px;
+      background: var(--bg-elev);
+      border-radius: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .odds-mini {
+      width: 68px !important;
+      padding: 4px 6px !important;
+      font-size: 13px !important;
+      text-align: center;
+    }
+    .rank-badge {
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 11px;
+    }
+    .rank-1 { background: var(--gold-bg); color: var(--gold); border: 1px solid rgba(251,191,36,0.45); }
+    .rank-2 { background: var(--emerald-bg); color: var(--emerald); }
+    .rank-3 { background: var(--sky-bg); color: var(--accent); }
+    .rank-other { background: rgba(148,163,184,0.12); color: var(--text-muted); }
+    .rec-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .rec-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+    .rec-card.banker { border-color: rgba(251,191,36,0.5); }
+    .rec-card.dark { border-color: rgba(16,185,129,0.45); }
+    @media (max-width: 720px) {
+      .pace-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" style="background:linear-gradient(135deg,#f59e0b,#10b981);">🏇</div>
+      <div>
+        <h1>HKJC Racing Quant</h1>
+        <p>8 維排位評分 ＋ 步速推演 ＋ Logit / Harville 獨贏位置連贏模型</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="../" class="btn btn-sm" style="text-decoration:none;">⚽ 切換足球分析</a>
+      <div id="race-status-pill" class="status-pill">正在載入賽馬排位...</div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="reloadRacingSnapshot()">☁️ 重新整理</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs">
+      <button type="button" class="tab-btn active" data-tab="card" onclick="switchRaceTab('card')">🏇 逐場排位分析</button>
+      <button type="button" class="tab-btn" data-tab="best" onclick="switchRaceTab('best')">🔥 全日重心精選</button>
+      <button type="button" class="tab-btn" data-tab="leaders" onclick="switchRaceTab('leaders')">🏆 騎練近況榜</button>
+    </nav>
+
+    <!-- TAB 1: RACE CARD -->
+    <section id="tab-card" class="tab-panel active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">賽事日期與場地</div>
+          <div id="kpi-meeting" class="kpi-value" style="font-size:19px;">-</div>
+          <div id="kpi-meeting-sub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">今期總場數</div>
+          <div id="kpi-races-n" class="kpi-value">-</div>
+          <div id="kpi-history-sub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">全日最穩重心</div>
+          <div id="kpi-top-banker" class="kpi-value text-gold" style="font-size:19px;">-</div>
+          <div id="kpi-top-banker-sub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">本場步速預測</div>
+          <div id="kpi-race-pace" class="kpi-value" style="font-size:19px;">-</div>
+          <div id="kpi-race-pace-sub" class="kpi-sub">-</div>
+        </div>
+      </div>
+
+      <div id="race-pills" class="race-pills"></div>
+      <div id="race-detail-container">
+        <div class="card empty-state">正在載入最新賽馬日排位分析...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: DAY'S BEST BETS -->
+    <section id="tab-best" class="tab-panel">
+      <div id="best-bets-container" class="fixture-grid">
+        <div class="card empty-state">載入中...</div>
+      </div>
+    </section>
+
+    <!-- TAB 3: JOCKEY & TRAINER LEADERBOARDS -->
+    <section id="tab-leaders" class="tab-panel">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-title">🏇 騎師近 10 次賽馬日戰績榜</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>騎師</th><th>出賽</th><th>勝出</th><th>上名(前3)</th><th>勝率</th><th>上名率</th></tr></thead>
+              <tbody id="jockey-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">📋 練馬師近 10 次賽馬日戰績榜</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>練馬師</th><th>出賽</th><th>勝出</th><th>上名(前3)</th><th>勝率</th><th>上名率</th></tr></thead>
+              <tbody id="trainer-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="static/app.js?v=1"></script>
+</body>
+</html>

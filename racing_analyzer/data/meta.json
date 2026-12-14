@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "updated_at": "2026-12-14 09:26 HKT",
+  "meeting": {
+    "date": "2026-12-16",
+    "weekday": "星期三",
+    "venue": "跑馬地",
+    "venue_code": "HV",
+    "total_races": 9,
+    "updated_at": "2026-12-14 09:25 HKT"
+  },
+  "races_count": 9,
+  "runners_count": 108,
+  "history_starts": 976,
+  "history_meetings": 8
+}
