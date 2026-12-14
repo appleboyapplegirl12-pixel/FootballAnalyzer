@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=9" />
+  <link rel="stylesheet" href="static/styles.css?v=10" />
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <a href="racing/" class="btn btn-sm" style="text-decoration:none; border-color:#f59e0b; color:#fbbf24;">🏇 切換香港賽馬</a>
       <div id="status-pill" class="status-pill">正在載入數據狀態...</div>
       <button id="btn-refresh" class="btn btn-primary" onclick="refreshData()">
         <span>🔄 一鍵更新數據與賽程</span>
@@ -367,6 +368,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=9"></script>
+  <script src="static/app.js?v=10"></script>
 </body>
 </html>
