@@ -2005,9 +2005,10 @@ function renderBacktestResult(res, isStaticPreset) {
 /* ---------------- Screenshot Vision OCR (OpenRouter Free Vision — HK No-VPN) ---------------- */
 const OR_KEY_STORAGE = "fq_openrouter_api_key";
 const OR_FREE_VISION_MODELS = [
-  "google/gemma-4-31b-it:free",
   "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-4-31b-it:free",
   "nvidia/nemotron-3.5-super-vl:free",
+  "meta/muse-ember-1.1:free",
   "openrouter/free",
 ];
 
@@ -2149,25 +2150,49 @@ function setSelectClosestNumeric(selId, numVal) {
   return false;
 }
 
-async function callOpenRouterVision(apiKey, dataUrl) {
-  const prompt = `你係香港賽馬會（HKJC）足球賠率截圖辨識專家。請從圖片中提取比賽隊名與所有可見的賠率，並**只輸出純 JSON（唔好加任何解釋或 markdown 以外文字）**：
-{
-  "home_team": "主隊中文或英文名（若圖中無則填 null）",
-  "away_team": "客隊中文或英文名（若圖中無則填 null）",
-  "odds_h": 主勝十進制賠率數字或null,
-  "odds_d": 和局十進制賠率數字或null,
-  "odds_a": 客勝十進制賠率數字或null,
-  "ou_line": 大小球盤口線數字(例如2.5, 2/2.5填2.25, 2.5/3填2.75, 1.5/2填1.75, 3/3.5填3.25)或null,
-  "odds_o": 大球賠率數字或null,
-  "odds_u": 細球賠率數字或null,
-  "ah_line": 主隊亞洲讓球線數字(主隊讓半球填-0.5, 主讓平/半[-0/-0.5]填-0.25, 主讓半/一[-0.5/-1]填-0.75, 主受讓半球[+0.5]填0.5, 平手[0]填0)或null,
-  "odds_ahh": 主隊讓球盤賠率數字或null,
-  "odds_aha": 客隊讓球盤賠率數字或null,
-  "corner_line": 角球大小盤口線數字(例如9.5, 10.5)或null,
-  "odds_co": 大角賠率數字或null,
-  "odds_cu": 細角賠率數字或null
+function extractJsonFromText(rawText) {
+  if (!rawText) return null;
+  const cleaned = String(rawText)
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  // Try direct parse first
+  try {
+    return JSON.parse(cleaned);
+  } catch (_) {}
+
+  // Find candidate {...} blocks (from last to first, since reasoning models put final JSON at the end)
+  const matches = cleaned.match(/\{[\s\S]*?\}/g) || [];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const candidate = matches[i].replace(/,\s*}/g, "}");
+    try {
+      const obj = JSON.parse(candidate);
+      if (obj && typeof obj === "object") return obj;
+    } catch (_) {}
+  }
+
+  // Fallback: outermost { ... }
+  const first = cleaned.indexOf("{");
+  const last = cleaned.lastIndexOf("}");
+  if (first !== -1 && last > first) {
+    try {
+      return JSON.parse(cleaned.slice(first, last + 1).replace(/,\s*}/g, "}"));
+    } catch (_) {}
+  }
+  return null;
 }
-注意：只填圖片入面確實睇到嘅數值，睇唔到一律填 null。香港馬會「主客和」順序係主/和/客；「讓球」括號內負數代表讓波、正數代表受讓。`;
+
+async function callOpenRouterVision(apiKey, dataUrl) {
+  const prompt = `請從呢張香港賽馬會（HKJC）或足球賠率截圖中提取隊名與賠率，直接輸出純 JSON（唔好解釋）：
+{"home_team":null,"away_team":null,"odds_h":null,"odds_d":null,"odds_a":null,"ou_line":null,"odds_o":null,"odds_u":null,"ah_line":null,"odds_ahh":null,"odds_aha":null,"corner_line":null,"odds_co":null,"odds_cu":null}
+規則：
+- home_team/away_team：圖中主隊與客隊名（中文或英文）
+- odds_h/odds_d/odds_a：主客和（主/和/客）十進制賠率數字
+- ou_line：大小球盤口（2.5填2.5，2/2.5填2.25，2.5/3填2.75，1.5/2填1.75，3/3.5填3.25）；odds_o大球賠率，odds_u細球賠率
+- ah_line：主隊讓球線（讓半球填-0.5，讓平/半[0/-0.5]填-0.25，讓半/一[-0.5/-1]填-0.75，受讓半球[+0.5]填0.5，平手[0]填0）；odds_ahh主讓球賠率，odds_aha客讓球賠率
+- corner_line：角球線（如9.5/10.5）；odds_co大角賠率，odds_cu細角賠率
+- 睇唔到嘅欄位保持 null，所有賠率必須係純數字。`;
 
   let lastErr = "未知錯誤";
   for (const model of OR_FREE_VISION_MODELS) {
@@ -2182,8 +2207,9 @@ async function callOpenRouterVision(apiKey, dataUrl) {
         },
         body: JSON.stringify({
           model,
-          temperature: 0.1,
-          max_tokens: 500,
+          temperature: 0.0,
+          max_tokens: 2400,
+          reasoning: { effort: "none" },
           messages: [
             {
               role: "user",
@@ -2197,25 +2223,34 @@ async function callOpenRouterVision(apiKey, dataUrl) {
       });
       const json = await resp.json();
       if (!resp.ok) {
-        lastErr = json?.error?.message || `HTTP ${resp.status}`;
+        lastErr = `${model.split("/")[1] || model}: ${json?.error?.message || `HTTP ${resp.status}`}`;
         if (resp.status === 401 || resp.status === 402) {
           throw new Error(`API Key 無效或權限不足：${lastErr}`);
         }
-        continue; // Try next free fallback model
-      }
-      const text = json?.choices?.[0]?.message?.content || "";
-      const m = text.match(/\{[\s\S]*\}/);
-      if (!m) {
-        lastErr = "模型回傳格式無效";
         continue;
       }
-      return { parsed: JSON.parse(m[0]), model };
+      const msg = json?.choices?.[0]?.message || {};
+      let text = "";
+      if (typeof msg.content === "string") {
+        text = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        text = msg.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("\n");
+      }
+      let parsed = extractJsonFromText(text);
+      if (!parsed && typeof msg.reasoning === "string") {
+        parsed = extractJsonFromText(msg.reasoning);
+      }
+      if (!parsed) {
+        lastErr = `${model.split("/")[1] || model}: 未能解析 JSON（回傳長度 ${text.length}）`;
+        continue;
+      }
+      return { parsed, model };
     } catch (e) {
       if (String(e.message).includes("API Key 無效")) throw e;
       lastErr = e.message;
     }
   }
-  throw new Error(`所有免費視覺模型暫時繁忙，請稍後再試（${lastErr}）`);
+  throw new Error(`免費視覺模型暫時繁忙，請稍後再試（${lastErr}）`);
 }
 
 async function handleScreenshotUpload(ev) {
