@@ -150,6 +150,27 @@
       </div>
 
       <div id="race-pills" class="race-pills"></div>
+      <div class="card" style="padding:12px 14px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span style="font-size:13px; font-weight:700;">📸 懶人填賠率：上載馬會 App 賽馬獨贏截圖，自動填入全場 1–14 號馬賠率</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="race-shot-input" type="file" accept="image/*" style="display:none;" onchange="handleRaceScreenshot(event)" />
+            <button id="btn-race-scan" type="button" class="btn btn-primary btn-sm" onclick="triggerRaceShotPicker()">📸 上載馬會賠率截圖</button>
+            <button type="button" class="btn btn-sm" onclick="toggleRaceKeyBox()">🔑 <span id="race-key-badge">檢查 Key...</span></button>
+          </div>
+        </div>
+        <div id="race-key-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">
+            與足球頁共用同一個本機 OpenRouter 免費 Key（<a href="https://openrouter.ai/keys" target="_blank" style="color:var(--accent);">openrouter.ai/keys</a>，只存於你手機瀏覽器）。
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input id="race-api-key-input" type="password" placeholder="貼上 sk-or-v1-..." style="flex:1; min-width:200px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveRaceApiKey()">💾 儲存於本機</button>
+            <button type="button" class="btn btn-sm" onclick="clearRaceApiKey()">🗑️ 清除</button>
+          </div>
+        </div>
+        <div id="race-scan-bar" style="display:none; margin-top:10px; padding:8px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
+      </div>
       <div id="race-detail-container">
         <div class="card empty-state">正在載入最新賽馬日排位分析...</div>
       </div>
@@ -188,6 +209,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=1"></script>
+  <script src="static/app.js?v=2"></script>
 </body>
 </html>

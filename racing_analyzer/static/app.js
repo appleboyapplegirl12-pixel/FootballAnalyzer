@@ -380,4 +380,242 @@ function renderLeaderboards() {
   document.getElementById("trainer-tbody").innerHTML = renderRows(RACING_DATA.trainer_board);
 }
 
-window.addEventListener("DOMContentLoaded", loadRacingSnapshot);
+/* ---------------- HKJC Racing Screenshot OCR (Shares OpenRouter Key with Football) ---------------- */
+const OR_KEY_STORAGE = "fq_openrouter_api_key";
+const OR_FREE_VISION_MODELS = [
+  "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "meta/muse-ember-1.1:free",
+  "openrouter/free",
+];
+
+function refreshRaceKeyBadge() {
+  const badge = document.getElementById("race-key-badge");
+  if (!badge) return;
+  const saved = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  badge.textContent = saved ? "Key 已共用 ✅" : "設定免費 Key";
+}
+
+function toggleRaceKeyBox(forceOpen = null) {
+  const box = document.getElementById("race-key-box");
+  if (!box) return;
+  const show = forceOpen !== null ? forceOpen : box.style.display === "none";
+  box.style.display = show ? "block" : "none";
+  if (show) {
+    const inp = document.getElementById("race-api-key-input");
+    if (inp) inp.value = localStorage.getItem(OR_KEY_STORAGE) || "";
+  }
+}
+
+function saveRaceApiKey() {
+  const inp = document.getElementById("race-api-key-input");
+  const val = (inp?.value || "").trim();
+  if (!val || val.length < 12) {
+    showToast("請貼上完整嘅 OpenRouter API Key（sk-or-v1-...）");
+    return;
+  }
+  localStorage.setItem(OR_KEY_STORAGE, val);
+  refreshRaceKeyBadge();
+  toggleRaceKeyBox(false);
+  showToast("✅ API Key 已儲存（與足球頁共用）！");
+}
+
+function clearRaceApiKey() {
+  localStorage.removeItem(OR_KEY_STORAGE);
+  const inp = document.getElementById("race-api-key-input");
+  if (inp) inp.value = "";
+  refreshRaceKeyBadge();
+  showToast("已清除本機 API Key");
+}
+
+function triggerRaceShotPicker() {
+  const key = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  if (!key) {
+    toggleRaceKeyBox(true);
+    showToast("請先貼上免費 OpenRouter API Key", 3800);
+    return;
+  }
+  const fi = document.getElementById("race-shot-input");
+  if (fi) {
+    fi.value = "";
+    fi.click();
+  }
+}
+
+function compressRaceImage(file, maxWidth = 1280, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("讀取圖片失敗"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("圖片無法解碼"));
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxWidth) {
+          h = Math.round((h * maxWidth) / w);
+          w = maxWidth;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function extractRaceJson(rawText) {
+  if (!rawText) return null;
+  const cleaned = String(rawText).replace(/```json/gi, "").replace(/```/g, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (_) {}
+  const first = cleaned.indexOf("{");
+  const last = cleaned.lastIndexOf("}");
+  if (first !== -1 && last > first) {
+    try {
+      return JSON.parse(cleaned.slice(first, last + 1).replace(/,\s*}/g, "}"));
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function callOpenRouterRaceVision(apiKey, dataUrl) {
+  const prompt = `請從呢張香港賽馬會（HKJC）賽馬賠率截圖提取場次號碼及每匹馬嘅「獨贏 (Win)」賠率，直接輸出純 JSON（唔好加任何解釋）：
+{"race_no": 場次整數或null, "win_odds": {"1": 獨贏賠率數字, "2": 獨贏賠率數字}}
+規則：
+- race_no：如果圖中睇到「第 3 場 / R3 / Race 3」就填 3，睇唔到填 null。
+- win_odds：key 係馬匹編號（"1" 到 "14"），value 係對應嘅「獨贏 (WIN)」十進制賠率數字（例如 2.8, 14, 99）；唔好填位置 (PLA) 賠率，退出馬或無賠率嘅馬唔好放入去。`;
+
+  let lastErr = "未知錯誤";
+  for (const model of OR_FREE_VISION_MODELS) {
+    try {
+      const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": location.origin || "https://github.io",
+          "X-Title": "HKJC Racing Quant",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.0,
+          max_tokens: 2400,
+          reasoning: { effort: "none" },
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        lastErr = `${model.split("/")[1] || model}: ${json?.error?.message || `HTTP ${resp.status}`}`;
+        if (resp.status === 401 || resp.status === 402) {
+          throw new Error(`API Key 無效或權限不足：${lastErr}`);
+        }
+        continue;
+      }
+      const msg = json?.choices?.[0]?.message || {};
+      let text = typeof msg.content === "string"
+        ? msg.content
+        : Array.isArray(msg.content)
+          ? msg.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("\n")
+          : "";
+      let parsed = extractRaceJson(text);
+      if (!parsed && typeof msg.reasoning === "string") {
+        parsed = extractRaceJson(msg.reasoning);
+      }
+      if (!parsed || typeof parsed.win_odds !== "object") {
+        lastErr = `${model.split("/")[1] || model}: 未能解析獨贏賠率 JSON`;
+        continue;
+      }
+      return { parsed, model };
+    } catch (e) {
+      if (String(e.message).includes("API Key 無效")) throw e;
+      lastErr = e.message;
+    }
+  }
+  throw new Error(`免費視覺模型暫時繁忙，請稍後再試（${lastErr}）`);
+}
+
+async function handleRaceScreenshot(ev) {
+  const file = ev?.target?.files?.[0];
+  if (!file) return;
+  const apiKey = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  if (!apiKey) {
+    toggleRaceKeyBox(true);
+    return;
+  }
+
+  const btn = document.getElementById("btn-race-scan");
+  const bar = document.getElementById("race-scan-bar");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner"></span><span>AI 辨識獨贏賠率中...</span>`;
+  if (bar) {
+    bar.style.display = "block";
+    bar.style.background = "var(--sky-bg)";
+    bar.style.color = "var(--accent)";
+    bar.textContent = "📸 正在辨識馬會截圖內各駒獨贏賠率...";
+  }
+
+  try {
+    const dataUrl = await compressRaceImage(file, 1280, 0.85);
+    const { parsed, model } = await callOpenRouterRaceVision(apiKey, dataUrl);
+
+    // Switch to detected race if valid in current meeting, else stay on CURRENT_RACE_NO
+    let targetRaceNo = CURRENT_RACE_NO;
+    if (parsed.race_no && RACING_DATA?.races?.some((r) => r.race_no === Number(parsed.race_no))) {
+      targetRaceNo = Number(parsed.race_no);
+      CURRENT_RACE_NO = targetRaceNo;
+      document.querySelectorAll(".race-pill").forEach((el) => {
+        el.classList.toggle("active", el.textContent.trim().startsWith(`R${targetRaceNo} `));
+      });
+    }
+
+    if (!LIVE_ODDS_BY_RACE[targetRaceNo]) LIVE_ODDS_BY_RACE[targetRaceNo] = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(parsed.win_odds || {})) {
+      const hno = Number(String(k).replace(/\D/g, ""));
+      const odd = Number(v);
+      if (hno >= 1 && hno <= 16 && Number.isFinite(odd) && odd > 1.0) {
+        LIVE_ODDS_BY_RACE[targetRaceNo][hno] = odd;
+        count++;
+      }
+    }
+
+    renderRaceDetail(targetRaceNo);
+    if (bar) {
+      bar.style.background = "var(--emerald-bg)";
+      bar.style.color = "var(--emerald)";
+      bar.textContent = `✅ 辨識成功（${model.split("/")[1] || model}）：第 ${targetRaceNo} 場已自動填入 ${count} 匹馬獨贏賠率，並完成 50/50 市場融合 EV% 計算！`;
+    }
+    showToast(`✅ 第 ${targetRaceNo} 場已自動填入 ${count} 匹馬獨贏賠率！`);
+  } catch (e) {
+    if (bar) {
+      bar.style.background = "var(--rose-bg)";
+      bar.style.color = "var(--rose)";
+      bar.textContent = `❌ 辨識失敗：${e.message}`;
+    }
+    showToast(`辨識失敗：${e.message}`, 4500);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `📸 上載馬會賠率截圖`;
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  refreshRaceKeyBadge();
+  loadRacingSnapshot();
+});
