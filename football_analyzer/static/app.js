@@ -2002,8 +2002,303 @@ function renderBacktestResult(res, isStaticPreset) {
   `;
 }
 
+/* ---------------- Screenshot Vision OCR (OpenRouter Free Vision — HK No-VPN) ---------------- */
+const OR_KEY_STORAGE = "fq_openrouter_api_key";
+const OR_FREE_VISION_MODELS = [
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free",
+];
+
+function refreshKeyBadge() {
+  const badge = document.getElementById("or-key-badge");
+  if (!badge) return;
+  const saved = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  badge.textContent = saved ? "Key 已設定 ✅" : "設定免費 Key";
+}
+
+function toggleApiKeyBox(forceOpen = null) {
+  const box = document.getElementById("or-key-box");
+  if (!box) return;
+  const show = forceOpen !== null ? forceOpen : box.style.display === "none";
+  box.style.display = show ? "block" : "none";
+  if (show) {
+    const inp = document.getElementById("or-api-key-input");
+    if (inp) inp.value = localStorage.getItem(OR_KEY_STORAGE) || "";
+  }
+}
+
+function saveOpenRouterKey() {
+  const inp = document.getElementById("or-api-key-input");
+  const val = (inp?.value || "").trim();
+  if (!val || val.length < 12) {
+    showToast("請貼上完整嘅 OpenRouter API Key（sk-or-v1-...）");
+    return;
+  }
+  localStorage.setItem(OR_KEY_STORAGE, val);
+  refreshKeyBadge();
+  toggleApiKeyBox(false);
+  showToast("✅ API Key 已安全儲存於你手機本機！而家可以按「📸 上載馬會截圖」");
+}
+
+function clearOpenRouterKey() {
+  localStorage.removeItem(OR_KEY_STORAGE);
+  const inp = document.getElementById("or-api-key-input");
+  if (inp) inp.value = "";
+  refreshKeyBadge();
+  showToast("已清除本機儲存嘅 API Key");
+}
+
+function triggerScreenshotPicker() {
+  const key = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  if (!key) {
+    toggleApiKeyBox(true);
+    showToast("首次使用請先貼上免費 OpenRouter API Key（香港免 VPN）", 4200);
+    return;
+  }
+  const fi = document.getElementById("screenshot-input");
+  if (fi) {
+    fi.value = "";
+    fi.click();
+  }
+}
+
+function compressImageToBase64(file, maxWidth = 1280, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("讀取圖片失敗"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("圖片格式無法解碼"));
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxWidth) {
+          h = Math.round((h * maxWidth) / w);
+          w = maxWidth;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function findLeagueAndTeamsFromNames(rawHome, rawAway) {
+  const norm = (s) => String(s || "").toLowerCase().replace(/[\s\-_.'()（）]/g, "");
+  const hq = norm(rawHome);
+  const aq = norm(rawAway);
+  if (!hq && !aq) return null;
+
+  // Build candidate team lists per league
+  const leagues = STATIC_SNAPSHOT?.rankings
+    ? Object.keys(STATIC_SNAPSHOT.rankings)
+    : ["E0", "SP1", "I1", "D1", "UCL", "UEL", "J1"];
+
+  const scoreMatch = (query, teamEn) => {
+    if (!query) return 0;
+    const enN = norm(teamEn);
+    const zhN = norm(zhTeam(teamEn));
+    if (query === zhN || query === enN) return 100;
+    if (zhN && (zhN.includes(query) || query.includes(zhN)) && Math.min(zhN.length, query.length) >= 2) return 80;
+    if (enN && (enN.includes(query) || query.includes(enN)) && Math.min(enN.length, query.length) >= 4) return 75;
+    return 0;
+  };
+
+  let best = null;
+  for (const lg of leagues) {
+    const teamList = (STATIC_SNAPSHOT?.rankings?.[lg] || []).map((t) => t.team);
+    if (!teamList.length) continue;
+    let bestH = null, bestHS = 0;
+    let bestA = null, bestAS = 0;
+    for (const t of teamList) {
+      const sh = scoreMatch(hq, t);
+      if (sh > bestHS) { bestHS = sh; bestH = t; }
+      const sa = scoreMatch(aq, t);
+      if (sa > bestAS) { bestAS = sa; bestA = t; }
+    }
+    const tot = bestHS + bestAS;
+    // Prefer domestic leagues slightly over UCL/UEL when both teams exist in domestic league
+    const bonus = ["E0", "SP1", "I1", "D1", "J1"].includes(lg) && bestHS >= 75 && bestAS >= 75 ? 15 : 0;
+    if (bestH && bestA && bestH !== bestA && tot + bonus > (best?.score || 0)) {
+      best = { league: lg, home: bestH, away: bestA, score: tot + bonus };
+    }
+  }
+  return best;
+}
+
+function setSelectClosestNumeric(selId, numVal) {
+  const sel = document.getElementById(selId);
+  if (!sel || numVal === null || numVal === undefined || Number.isNaN(Number(numVal))) return false;
+  const target = Number(numVal);
+  const match = Array.from(sel.options).find((o) => {
+    const v = Number(o.value);
+    return Number.isFinite(v) && Math.abs(v - target) < 0.02;
+  });
+  if (match) {
+    sel.value = match.value;
+    return true;
+  }
+  return false;
+}
+
+async function callOpenRouterVision(apiKey, dataUrl) {
+  const prompt = `你係香港賽馬會（HKJC）足球賠率截圖辨識專家。請從圖片中提取比賽隊名與所有可見的賠率，並**只輸出純 JSON（唔好加任何解釋或 markdown 以外文字）**：
+{
+  "home_team": "主隊中文或英文名（若圖中無則填 null）",
+  "away_team": "客隊中文或英文名（若圖中無則填 null）",
+  "odds_h": 主勝十進制賠率數字或null,
+  "odds_d": 和局十進制賠率數字或null,
+  "odds_a": 客勝十進制賠率數字或null,
+  "ou_line": 大小球盤口線數字(例如2.5, 2/2.5填2.25, 2.5/3填2.75, 1.5/2填1.75, 3/3.5填3.25)或null,
+  "odds_o": 大球賠率數字或null,
+  "odds_u": 細球賠率數字或null,
+  "ah_line": 主隊亞洲讓球線數字(主隊讓半球填-0.5, 主讓平/半[-0/-0.5]填-0.25, 主讓半/一[-0.5/-1]填-0.75, 主受讓半球[+0.5]填0.5, 平手[0]填0)或null,
+  "odds_ahh": 主隊讓球盤賠率數字或null,
+  "odds_aha": 客隊讓球盤賠率數字或null,
+  "corner_line": 角球大小盤口線數字(例如9.5, 10.5)或null,
+  "odds_co": 大角賠率數字或null,
+  "odds_cu": 細角賠率數字或null
+}
+注意：只填圖片入面確實睇到嘅數值，睇唔到一律填 null。香港馬會「主客和」順序係主/和/客；「讓球」括號內負數代表讓波、正數代表受讓。`;
+
+  let lastErr = "未知錯誤";
+  for (const model of OR_FREE_VISION_MODELS) {
+    try {
+      const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": location.origin || "https://github.io",
+          "X-Title": "Football Quant Analyzer",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 500,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        lastErr = json?.error?.message || `HTTP ${resp.status}`;
+        if (resp.status === 401 || resp.status === 402) {
+          throw new Error(`API Key 無效或權限不足：${lastErr}`);
+        }
+        continue; // Try next free fallback model
+      }
+      const text = json?.choices?.[0]?.message?.content || "";
+      const m = text.match(/\{[\s\S]*\}/);
+      if (!m) {
+        lastErr = "模型回傳格式無效";
+        continue;
+      }
+      return { parsed: JSON.parse(m[0]), model };
+    } catch (e) {
+      if (String(e.message).includes("API Key 無效")) throw e;
+      lastErr = e.message;
+    }
+  }
+  throw new Error(`所有免費視覺模型暫時繁忙，請稍後再試（${lastErr}）`);
+}
+
+async function handleScreenshotUpload(ev) {
+  const file = ev?.target?.files?.[0];
+  if (!file) return;
+  const apiKey = (localStorage.getItem(OR_KEY_STORAGE) || "").trim();
+  if (!apiKey) {
+    toggleApiKeyBox(true);
+    return;
+  }
+
+  const btn = document.getElementById("btn-scan-shot");
+  const bar = document.getElementById("scan-status-bar");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner"></span><span>AI 辨識截圖中...</span>`;
+  if (bar) {
+    bar.style.display = "block";
+    bar.textContent = "📸 正在壓縮截圖並呼叫 OpenRouter 免費視覺模型辨識馬會賠率...";
+  }
+
+  try {
+    await ensureReady();
+    const dataUrl = await compressImageToBase64(file, 1280, 0.85);
+    const { parsed, model } = await callOpenRouterVision(apiKey, dataUrl);
+
+    // 1. Auto-match league + home/away teams if recognized
+    let teamMatchedMsg = "";
+    if (parsed.home_team || parsed.away_team) {
+      const matched = findLeagueAndTeamsFromNames(parsed.home_team, parsed.away_team);
+      if (matched) {
+        document.getElementById("an-league").value = matched.league;
+        await loadAnalyzerTeams(matched.home, matched.away);
+        teamMatchedMsg = `${zhTeam(matched.home)} vs ${zhTeam(matched.away)}`;
+      } else {
+        teamMatchedMsg = `（辨識隊名：${parsed.home_team || "?"} vs ${parsed.away_team || "?"}，請手動確認下拉選單）`;
+      }
+    }
+
+    // 2. Fill recognized odds fields
+    let filledCount = 0;
+    const setNum = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && v !== null && v !== undefined && Number(v) > 1.0) {
+        el.value = Number(v).toFixed(2);
+        filledCount++;
+      }
+    };
+    setNum("an-odd-h", parsed.odds_h);
+    setNum("an-odd-d", parsed.odds_d);
+    setNum("an-odd-a", parsed.odds_a);
+    if (setSelectClosestNumeric("an-ou-line", parsed.ou_line)) filledCount++;
+    setNum("an-odd-o25", parsed.odds_o);
+    setNum("an-odd-u25", parsed.odds_u);
+    if (setSelectClosestNumeric("an-ah-line", parsed.ah_line)) filledCount++;
+    setNum("an-odd-ahh", parsed.odds_ahh);
+    setNum("an-odd-aha", parsed.odds_aha);
+    if (setSelectClosestNumeric("an-corner-line", parsed.corner_line)) filledCount++;
+    setNum("an-odd-co", parsed.odds_co);
+    setNum("an-odd-cu", parsed.odds_cu);
+
+    if (bar) {
+      bar.style.background = "var(--emerald-bg)";
+      bar.style.color = "var(--emerald)";
+      bar.textContent = `✅ 截圖辨識成功（${model.split("/")[1] || model}）：${teamMatchedMsg}｜已自動填入 ${filledCount} 項盤口數據並即時完成分析！`;
+    }
+
+    await runMatchAnalysis();
+  } catch (e) {
+    if (bar) {
+      bar.style.background = "var(--rose-bg)";
+      bar.style.color = "var(--rose)";
+      bar.textContent = `❌ 辨識失敗：${e.message}`;
+    }
+    showToast(`截圖辨識失敗：${e.message}`, 4500);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `📸 上載馬會截圖自動填表`;
+  }
+}
+
 /* ---------------- Boot ---------------- */
 window.addEventListener("DOMContentLoaded", async () => {
+  refreshKeyBadge();
   INIT_PROMISE = loadStatus();
   await INIT_PROMISE;
   await loadFixtures();

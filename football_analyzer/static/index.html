@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=7" />
+  <link rel="stylesheet" href="static/styles.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -108,9 +108,25 @@
     <!-- TAB 2: CUSTOM MATCHUP ANALYZER -->
     <section id="tab-analyzer" class="tab-panel">
       <div class="card">
-        <div class="card-title">
-          <span>選擇對戰組合與即時賠率（可手動輸入馬會 HKJC / Bet365 賠率即時計算 EV 與凱利注碼）</span>
+        <div class="card-title" style="flex-wrap:wrap; gap:8px;">
+          <span>選擇對戰組合與即時賠率（可手動輸入，或直接上載馬會 App 截圖自動填入）</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="screenshot-input" type="file" accept="image/*" style="display:none;" onchange="handleScreenshotUpload(event)" />
+            <button id="btn-scan-shot" type="button" class="btn btn-primary btn-sm" onclick="triggerScreenshotPicker()">📸 上載馬會截圖自動填表</button>
+            <button type="button" class="btn btn-sm" onclick="toggleApiKeyBox()">🔑 <span id="or-key-badge">設定免費 Key</span></button>
+          </div>
         </div>
+        <div id="or-key-box" style="display:none; margin-bottom:14px; padding:12px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
+            請於 <a href="https://openrouter.ai/keys" target="_blank" style="color:var(--accent);">openrouter.ai/keys</a> 免費建立 API Key（香港免 VPN、用 Google 帳號免費註冊免信用卡）。Key 只儲存於你本機瀏覽器，絕不上傳。
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input id="or-api-key-input" type="password" placeholder="貼上 sk-or-v1-..." style="flex:1; min-width:200px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveOpenRouterKey()">💾 儲存於本機</button>
+            <button type="button" class="btn btn-sm" onclick="clearOpenRouterKey()">🗑️ 清除</button>
+          </div>
+        </div>
+        <div id="scan-status-bar" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
         <div class="filter-bar" style="margin-bottom:0; border:none; padding:0; background:transparent;">
           <div class="field">
             <label>聯賽</label>
@@ -351,6 +367,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=7"></script>
+  <script src="static/app.js?v=8"></script>
 </body>
 </html>
