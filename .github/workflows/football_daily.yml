@@ -1,16 +1,7 @@
 name: Football & HKJC Racing Daily Quant System
 
 on:
-  schedule:
-    # 足球排程一（每日香港時間 11:53）
-    - cron: "53 3 * * *"
-    # 足球排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17）
-    - cron: "17 11 * * 0,2,3,4,6"
-    # 賽馬排程一（週三跑馬地夜賽當日下午提前派送：香港時間 週三 13:13，預留充裕緩衝防延誤）
-    - cron: "13 5 * * 3"
-    # 賽馬排程二（週六／日沙田日賽清早提前派送：UTC 週五／六 23:13 → 香港時間 週六／日 07:13）
-    - cron: "13 23 * * 5,6"
-
+  # 已統一改由 cron-job.org 準點觸發（足球 12:00 / 19:30、賽馬夜賽／日賽），移除 GitHub 原生 schedule 避免遲到與重複推送
   workflow_dispatch:
     inputs:
       target:
@@ -100,7 +91,7 @@ jobs:
 
   notify-telegram:
     needs: deploy-pages
-    if: github.event_name != 'workflow_dispatch' || inputs.send_telegram == true
+    if: inputs.send_telegram == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -126,9 +117,7 @@ jobs:
         run: sleep 8
 
       - name: Send Football Telegram Briefing
-        if: >
-          (github.event_name == 'schedule' && (github.event.schedule == '53 3 * * *' || github.event.schedule == '17 11 * * 0,2,3,4,6')) ||
-          (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'football'))
+        if: inputs.target == 'both' || inputs.target == 'football'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -137,9 +126,7 @@ jobs:
         run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
 
       - name: Send HKJC Horse Racing Telegram Briefing
-        if: >
-          (github.event_name == 'schedule' && (github.event.schedule == '13 5 * * 3' || github.event.schedule == '13 23 * * 5,6')) ||
-          (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'racing'))
+        if: inputs.target == 'both' || inputs.target == 'racing'
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
