@@ -282,7 +282,7 @@ def normalize_team_name(raw_name: str, known_teams: set[str] | list[str]) -> str
             return k_orig
 
     if known_list:
-        matches = difflib.get_close_matches(clean, known_list, n=1, cutoff=0.62)
+        matches = difflib.get_close_matches(clean, known_list, n=1, cutoff=0.82)
         if matches:
             return matches[0]
     return clean

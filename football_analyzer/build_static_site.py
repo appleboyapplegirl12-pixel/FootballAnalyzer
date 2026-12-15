@@ -241,7 +241,7 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
 
 def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any]:
     if refresh:
-        print("正在下載全部 13 項聯賽及盃賽最新歷史戰績與賽程...")
+        print("正在下載全部 16 項聯賽及盃賽最新歷史戰績與賽程...")
         refresh_all_data()
 
     output_dir.mkdir(parents=True, exist_ok=True)
