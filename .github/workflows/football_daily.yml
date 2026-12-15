@@ -6,10 +6,10 @@ on:
     - cron: "53 3 * * *"
     # 足球排程二（週二至四歐聯／歐霸 ＋ 週六日歐洲聯賽 香港時間 19:17）
     - cron: "17 11 * * 0,2,3,4,6"
-    # 賽馬排程一（週三跑馬地夜賽開跑前：香港時間 18:13）
-    - cron: "13 10 * * 3"
-    # 賽馬排程二（週六／日沙田日賽開跑前：香港時間 10:13）
-    - cron: "13 2 * * 0,6"
+    # 賽馬排程一（週三跑馬地夜賽當日下午提前派送：香港時間 週三 13:13，預留充裕緩衝防延誤）
+    - cron: "13 5 * * 3"
+    # 賽馬排程二（週六／日沙田日賽清早提前派送：UTC 週五／六 23:13 → 香港時間 週六／日 07:13）
+    - cron: "13 23 * * 5,6"
 
   workflow_dispatch:
     inputs:
@@ -138,7 +138,7 @@ jobs:
 
       - name: Send HKJC Horse Racing Telegram Briefing
         if: >
-          (github.event_name == 'schedule' && (github.event.schedule == '13 10 * * 3' || github.event.schedule == '13 2 * * 0,6')) ||
+          (github.event_name == 'schedule' && (github.event.schedule == '13 5 * * 3' || github.event.schedule == '13 23 * * 5,6')) ||
           (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'racing'))
         continue-on-error: true
         env:
