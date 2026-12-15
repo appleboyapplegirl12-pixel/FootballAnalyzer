@@ -58,6 +58,14 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
     """Compute complete static snapshot JSON for serverless mobile browsing."""
     now_hkt = datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT")
     meta = load_meta()
+    raw_fixtures = load_fixtures()
+    upcoming_teams_by_lg: dict[str, set[str]] = {}
+    for fx in raw_fixtures:
+        lg_k = fx.get("league", "")
+        if lg_k:
+            upcoming_teams_by_lg.setdefault(lg_k, set()).update(
+                [fx.get("home_team", ""), fx.get("away_team", "")]
+            )
     analyzers: dict[str, LeagueAnalyzer] = {}
 
     leagues_status: list[dict[str, Any]] = []
@@ -86,6 +94,16 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             }
         )
         rankings = analyzer.get_team_rankings()
+        # For domestic cups that inherit parent leagues (e.g. FA/EFL), keep top 50 active teams in rankings/sim_models so mobile JSON stays fast
+        if info.get("parent_leagues") and len(rankings) > 50:
+            own_df = load_league_matches(code, include_parents=False)
+            own_teams = set(own_df["HomeTeam"].unique()) | set(own_df["AwayTeam"].unique()) if not own_df.empty else set()
+            up_teams = upcoming_teams_by_lg.get(code, set())
+            # Keep top 46 Elo teams (E0+E1/I1) + upcoming cup teams + recent cup teams in top 80
+            top_set = {r["team"] for r in rankings[:46]} | up_teams | (own_teams & {r["team"] for r in rankings[:80]})
+            rankings = [r for r in rankings if r["team"] in top_set]
+            for idx_r, r_item in enumerate(rankings, start=1):
+                r_item["rank"] = idx_r
         rankings_by_league[code] = rankings
 
         # Export compact model params so the phone browser can simulate ANY matchup & custom odds offline
@@ -132,7 +150,8 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             "h2h": h2h_map,
         }
 
-        if include_backtests:
+        # Skip duplicating parent-league backtests inside cups
+        if include_backtests and not info.get("parent_leagues"):
             for mkt in ("1X2", "OU25", "AH"):
                 bt = run_walkforward_backtest(
                     df=df,
@@ -150,7 +169,6 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
                     backtests[f"{code}_{mkt}"] = bt
 
     # Enrich upcoming fixtures
-    raw_fixtures = load_fixtures()
     enriched_fixtures: list[dict[str, Any]] = []
     for fx in raw_fixtures:
         lg = fx.get("league", "")
@@ -223,7 +241,7 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
 
 def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any]:
     if refresh:
-        print("正在下載五大聯賽與英冠最新歷史戰績及賽程...")
+        print("正在下載全部 13 項聯賽及盃賽最新歷史戰績與賽程...")
         refresh_all_data()
 
     output_dir.mkdir(parents=True, exist_ok=True)

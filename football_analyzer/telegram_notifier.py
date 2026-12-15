@@ -42,7 +42,7 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
             continue
         date_str = fx.get("date", "")
         time_str = (fx.get("time", "") or "").strip()
-        win = 10 if lg in ("UCL", "UEL") else days_window
+        win = 10 if lg in ("UCL", "UEL", "FA", "EFL", "COPPA") else days_window
         cutoff = today_hkt + timedelta(days=win)
         try:
             fx_date = datetime.strptime(date_str[:10], "%Y-%m-%d").date()

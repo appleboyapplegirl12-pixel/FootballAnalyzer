@@ -382,6 +382,7 @@ def fetch_espn_cup_history_and_fixtures(
     years_back: int = 3,
     upcoming_days: int = 35,
     session: requests.Session | None = None,
+    known_teams: set[str] | None = None,
 ) -> tuple[pd.DataFrame, list[str], list[dict[str, Any]]]:
     """Fetch completed history AND upcoming fixtures from ESPN scoreboard (?dates=YYYY&limit=500)."""
     sess = session or requests.Session()
@@ -439,6 +440,9 @@ def fetch_espn_cup_history_and_fixtures(
             ).strip()
             if not home_name or not away_name:
                 continue
+            if known_teams:
+                home_name = normalize_team_name(home_name, known_teams)
+                away_name = normalize_team_name(away_name, known_teams)
 
             iso_dt = event.get("date", "")
             dt_obj = None
@@ -740,7 +744,13 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
             except Exception:
                 pass
 
-    for code in target_leagues:
+    # Fetch domestic leagues before cups with parent_leagues so team names align cleanly
+    ordered_leagues = sorted(
+        target_leagues,
+        key=lambda c: 1 if LEAGUES.get(c, {}).get("parent_leagues") else 0,
+    )
+
+    for code in ordered_leagues:
         info = LEAGUES.get(code)
         if not info:
             continue
@@ -755,8 +765,21 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
                 code, info.get("fd_new_code", code), target_seasons=3, session=sess
             )
         elif stype == "espn_cup":
+            parent_known: set[str] = set()
+            for plg in info.get("parent_leagues", []) or []:
+                if plg in known_teams_by_league:
+                    parent_known |= known_teams_by_league[plg]
+                else:
+                    pdf = load_league_matches(plg, include_parents=False)
+                    if not pdf.empty:
+                        parent_known |= set(pdf["HomeTeam"].unique()) | set(pdf["AwayTeam"].unique())
             df, seasons, cup_fxs = fetch_espn_cup_history_and_fixtures(
-                code, info["espn_slug"], years_back=3, upcoming_days=40, session=sess
+                code,
+                info["espn_slug"],
+                years_back=3,
+                upcoming_days=40,
+                session=sess,
+                known_teams=parent_known or None,
             )
             cup_upcoming_fixtures.extend(cup_fxs)
 
@@ -840,15 +863,36 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
     return summary
 
 
-def load_league_matches(league: str) -> pd.DataFrame:
-    """Load cached historical matches for a league."""
+def load_league_matches(league: str, include_parents: bool = True) -> pd.DataFrame:
+    """Load cached historical matches for a league (merging parent domestic leagues for cups)."""
     path = DATA_DIR / f"matches_{league}.csv"
-    if not path.exists():
+    frames: list[pd.DataFrame] = []
+
+    if include_parents:
+        for plg in LEAGUES.get(league, {}).get("parent_leagues", []) or []:
+            ppath = DATA_DIR / f"matches_{plg}.csv"
+            if ppath.exists():
+                pdf = pd.read_csv(ppath, encoding="utf-8-sig")
+                if not pdf.empty:
+                    frames.append(pdf)
+
+    if path.exists():
+        own_df = pd.read_csv(path, encoding="utf-8-sig")
+        if not own_df.empty:
+            frames.append(own_df)
+
+    if not frames:
         return pd.DataFrame()
-    df = pd.read_csv(path, encoding="utf-8-sig")
+
+    df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     if "Date" in df.columns:
         df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
-        df = df.dropna(subset=["Date"]).sort_values(["Date", "HomeTeam"]).reset_index(drop=True)
+        df = (
+            df.dropna(subset=["Date"])
+            .sort_values(["Date", "HomeTeam"])
+            .drop_duplicates(subset=["Date", "HomeTeam", "AwayTeam"], keep="last")
+            .reset_index(drop=True)
+        )
     return df
 
 

@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from config import DEFAULT_MODEL_WEIGHTS, DEFAULT_SETTINGS
+from config import DEFAULT_MODEL_WEIGHTS, DEFAULT_SETTINGS, LEAGUES
 from team_names_zh import to_zh
 
 
@@ -1605,6 +1605,10 @@ class LeagueAnalyzer:
             corner_res=corner_res,
             contrarian_info=contrarian,
         )
+        if LEAGUES.get(self.league, {}).get("is_cup"):
+            rules["tags"] = (
+                [{"text": "🏆 盃賽留意正選輪換", "tone": "amber"}] + rules.get("tags", [])
+            )[:6]
 
         # Effective Over/Under 2.5 headline probabilities (market-blended if 2.5 odds provided)
         blended_o25 = ou_o_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_o_eval.get("blended")) else poisson_res["over_25"]
@@ -1668,7 +1672,7 @@ class LeagueAnalyzer:
     def get_team_rankings(self) -> list[dict[str, Any]]:
         """Return sortable league power rankings combining Elo, Poisson, and recent form."""
         rows = []
-        # Prefer teams active in latest season
+        # Prefer teams active in latest season (for cups with parent leagues, cap to top 56 active teams to keep mobile snapshot slim)
         if not self.df.empty and "Season" in self.df.columns:
             latest_season = self.df["Season"].iloc[-1]
             recent_df = self.df[self.df["Season"] == latest_season]
