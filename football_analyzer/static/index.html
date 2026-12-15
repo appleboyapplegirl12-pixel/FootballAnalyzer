@@ -44,7 +44,7 @@
         <div class="kpi-card">
           <div class="kpi-label">已載入歷史場次</div>
           <div id="kpi-total-matches" class="kpi-value">-</div>
-          <div id="kpi-leagues-ready" class="kpi-sub">英超・西甲・意甲・德甲・歐聯・歐霸・日職</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">五大／次級聯賽・日職・澳職・歐戰及國內盃賽（共 13 項）</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">即將開賽場次</div>
@@ -67,14 +67,26 @@
         <div class="field">
           <label>聯賽</label>
           <select id="filter-league" onchange="loadFixtures()">
-            <option value="ALL">全部賽事</option>
-            <option value="E0">英超 (Premier League)</option>
-            <option value="SP1">西甲 (La Liga)</option>
-            <option value="I1">意甲 (Serie A)</option>
-            <option value="D1">德甲 (Bundesliga)</option>
-            <option value="UCL">歐聯 (Champions League)</option>
-            <option value="UEL">歐霸 (Europa League)</option>
-            <option value="J1">日職 (J1 League)</option>
+            <option value="ALL">全部賽事 (13項)</option>
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
           </select>
         </div>
         <div class="field">
@@ -132,13 +144,25 @@
           <div class="field">
             <label>聯賽</label>
             <select id="an-league" onchange="loadAnalyzerTeams()">
-              <option value="E0">英超 (E0)</option>
-              <option value="SP1">西甲 (SP1)</option>
-              <option value="I1">意甲 (I1)</option>
-              <option value="D1">德甲 (D1)</option>
-              <option value="UCL">歐聯 (UCL)</option>
-              <option value="UEL">歐霸 (UEL)</option>
-              <option value="J1">日職 (J1)</option>
+              <optgroup label="歐洲主流聯賽">
+                <option value="E0">英超 (E0)</option>
+                <option value="SP1">西甲 (SP1)</option>
+                <option value="I1">意甲 (I1)</option>
+                <option value="D1">德甲 (D1)</option>
+                <option value="E1">英冠 (E1)</option>
+                <option value="SP2">西乙 (SP2)</option>
+              </optgroup>
+              <optgroup label="亞太聯賽">
+                <option value="J1">日職 (J1)</option>
+                <option value="AUS">澳職 (AUS)</option>
+              </optgroup>
+              <optgroup label="歐洲及國內盃賽">
+                <option value="UCL">歐聯 (UCL)</option>
+                <option value="UEL">歐霸 (UEL)</option>
+                <option value="FA">英足總盃 (FA)</option>
+                <option value="EFL">英聯盃 (EFL)</option>
+                <option value="COPPA">意大利盃 (COPPA)</option>
+              </optgroup>
             </select>
           </div>
           <div class="field" style="min-width:170px;">
@@ -221,7 +245,7 @@
             <input id="an-odd-aha" type="number" step="0.01" min="1.01" placeholder="1.92" />
           </div>
           <div class="field" style="min-width:125px;">
-            <label>角球盤口 (四大聯賽)</label>
+            <label>角球盤口 (歐陸聯賽/盃)</label>
             <select id="an-corner-line">
               <option value="AUTO">自動推薦線</option>
               <option value="7.5">7.5 角</option>
@@ -262,13 +286,25 @@
         <div class="field">
           <label>選擇聯賽</label>
           <select id="rank-league" onchange="loadRankings()">
-            <option value="E0">英超 (Premier League)</option>
-            <option value="SP1">西甲 (La Liga)</option>
-            <option value="I1">意甲 (Serie A)</option>
-            <option value="D1">德甲 (Bundesliga)</option>
-            <option value="UCL">歐聯 (Champions League)</option>
-            <option value="UEL">歐霸 (Europa League)</option>
-            <option value="J1">日職 (J1 League)</option>
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
           </select>
         </div>
         <div class="text-muted" style="font-size:12px; padding-bottom:6px;">
@@ -314,9 +350,12 @@
             <option value="SP1">西甲 (SP1)</option>
             <option value="I1">意甲 (I1)</option>
             <option value="D1">德甲 (D1)</option>
+            <option value="E1">英冠 (E1)</option>
+            <option value="SP2">西乙 (SP2)</option>
+            <option value="J1">日職 (J1)</option>
+            <option value="AUS">澳職 (AUS)</option>
             <option value="UCL">歐聯 (UCL)</option>
             <option value="UEL">歐霸 (UEL)</option>
-            <option value="J1">日職 (J1)</option>
           </select>
         </div>
         <div class="field">
@@ -368,6 +407,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=10"></script>
+  <script src="static/app.js?v=11"></script>
 </body>
 </html>
