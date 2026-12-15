@@ -44,7 +44,7 @@
         <div class="kpi-card">
           <div class="kpi-label">已載入歷史場次</div>
           <div id="kpi-total-matches" class="kpi-value">-</div>
-          <div id="kpi-leagues-ready" class="kpi-sub">五大／次級聯賽・日職・澳職・歐戰及國內盃賽（共 13 項）</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">五大／英冠甲・西乙・日澳職・歐戰及國內盃（共 16 項）</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">即將開賽場次</div>
@@ -67,13 +67,14 @@
         <div class="field">
           <label>聯賽</label>
           <select id="filter-league" onchange="loadFixtures()">
-            <option value="ALL">全部賽事 (13項)</option>
+            <option value="ALL">全部賽事 (16項)</option>
             <optgroup label="歐洲主流聯賽">
               <option value="E0">英超 (Premier League)</option>
               <option value="SP1">西甲 (La Liga)</option>
               <option value="I1">意甲 (Serie A)</option>
               <option value="D1">德甲 (Bundesliga)</option>
               <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
               <option value="SP2">西乙 (La Liga 2)</option>
             </optgroup>
             <optgroup label="亞太聯賽">
@@ -85,6 +86,8 @@
               <option value="UEL">歐霸 (Europa League)</option>
               <option value="FA">英足總盃 (FA Cup)</option>
               <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
               <option value="COPPA">意大利盃 (Coppa Italia)</option>
             </optgroup>
           </select>
@@ -161,6 +164,7 @@
                 <option value="I1">意甲 (I1)</option>
                 <option value="D1">德甲 (D1)</option>
                 <option value="E1">英冠 (E1)</option>
+                <option value="E2">英甲 (E2)</option>
                 <option value="SP2">西乙 (SP2)</option>
               </optgroup>
               <optgroup label="亞太聯賽">
@@ -172,6 +176,8 @@
                 <option value="UEL">歐霸 (UEL)</option>
                 <option value="FA">英足總盃 (FA)</option>
                 <option value="EFL">英聯盃 (EFL)</option>
+                <option value="CDR">西班牙盃 (CDR)</option>
+                <option value="DFB">德國盃 (DFB)</option>
                 <option value="COPPA">意大利盃 (COPPA)</option>
               </optgroup>
             </select>
@@ -303,6 +309,7 @@
               <option value="I1">意甲 (Serie A)</option>
               <option value="D1">德甲 (Bundesliga)</option>
               <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
               <option value="SP2">西乙 (La Liga 2)</option>
             </optgroup>
             <optgroup label="亞太聯賽">
@@ -314,6 +321,8 @@
               <option value="UEL">歐霸 (Europa League)</option>
               <option value="FA">英足總盃 (FA Cup)</option>
               <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
               <option value="COPPA">意大利盃 (Coppa Italia)</option>
             </optgroup>
           </select>
@@ -362,6 +371,7 @@
             <option value="I1">意甲 (I1)</option>
             <option value="D1">德甲 (D1)</option>
             <option value="E1">英冠 (E1)</option>
+            <option value="E2">英甲 (E2)</option>
             <option value="SP2">西乙 (SP2)</option>
             <option value="J1">日職 (J1)</option>
             <option value="AUS">澳職 (AUS)</option>
@@ -418,6 +428,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=12"></script>
+  <script src="static/app.js?v=13"></script>
 </body>
 </html>

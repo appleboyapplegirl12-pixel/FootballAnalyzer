@@ -1681,7 +1681,7 @@ function renderDetailedAnalysis(an) {
             </div>`
           : `<div class="card">
               <div class="card-title">🚩 角球專項預測</div>
-              <div class="empty-state" style="padding:24px 10px;">本賽事（歐聯／歐霸／日職／澳職）免費歷史源暫無角球紀錄；英超、西甲、意甲、德甲、英冠、西乙及英意國內盃賽均提供完整負二項分佈角球模型。</div>
+              <div class="empty-state" style="padding:24px 10px;">本賽事（歐聯／歐霸／日職／澳職）免費歷史源暫無角球紀錄；英超、西甲、意甲、德甲、英冠、英甲、西乙及英西德意國內盃賽均提供完整負二項分佈角球模型。</div>
             </div>`
       }
     </div>
@@ -2204,7 +2204,7 @@ function findLeagueAndTeamsFromNames(rawHome, rawAway) {
   // Build candidate team lists per league
   const leagues = STATIC_SNAPSHOT?.rankings
     ? Object.keys(STATIC_SNAPSHOT.rankings)
-    : ["E0", "SP1", "I1", "D1", "E1", "SP2", "J1", "AUS", "UCL", "UEL", "FA", "EFL", "COPPA"];
+    : ["E0", "SP1", "I1", "D1", "E1", "E2", "SP2", "J1", "AUS", "UCL", "UEL", "FA", "EFL", "CDR", "DFB", "COPPA"];
 
   const scoreMatch = (query, teamEn) => {
     if (!query) return 0;
@@ -2230,7 +2230,7 @@ function findLeagueAndTeamsFromNames(rawHome, rawAway) {
     }
     const tot = bestHS + bestAS;
     // Prefer domestic leagues slightly over cups when both teams exist in domestic league
-    const bonus = ["E0", "SP1", "I1", "D1", "E1", "SP2", "J1", "AUS"].includes(lg) && bestHS >= 75 && bestAS >= 75 ? 15 : 0;
+    const bonus = ["E0", "SP1", "I1", "D1", "E1", "E2", "SP2", "J1", "AUS"].includes(lg) && bestHS >= 75 && bestAS >= 75 ? 15 : 0;
     if (bestH && bestA && bestH !== bestA && tot + bonus > (best?.score || 0)) {
       best = { league: lg, home: bestH, away: bestA, score: tot + bonus };
     }
