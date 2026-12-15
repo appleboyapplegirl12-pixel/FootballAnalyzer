@@ -90,6 +90,17 @@
           </select>
         </div>
         <div class="field">
+          <label>開波日期 (HKT)</label>
+          <select id="filter-date" onchange="loadFixtures()">
+            <option value="ALL">全部賽程</option>
+            <option value="24H">未來 24 小時（今晚／聽朝）</option>
+            <option value="TODAY">今日賽事</option>
+            <option value="TOMORROW">明日賽事</option>
+            <option value="3D">未來 3 日</option>
+            <option value="7D">未來 7 日</option>
+          </select>
+        </div>
+        <div class="field">
           <label>最低期望值 (EV %)</label>
           <select id="filter-min-ev" onchange="loadFixtures()">
             <option value="-100">全部顯示</option>
@@ -407,6 +418,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=11"></script>
+  <script src="static/app.js?v=12"></script>
 </body>
 </html>

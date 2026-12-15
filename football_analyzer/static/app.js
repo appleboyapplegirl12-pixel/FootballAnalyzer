@@ -886,6 +886,9 @@ async function loadStatus(bustCache = false) {
     } else {
       pill.textContent = "尚未下載數據 — 請點擊右側「一鍵更新」";
     }
+    if (STATIC_SNAPSHOT) {
+      populateDateFilter(STATIC_SNAPSHOT.fixtures || []);
+    }
     updateBacktestSeasons();
   } catch (e) {
     document.getElementById("status-pill").textContent = `載入狀態失敗：${e.message}`;
@@ -933,6 +936,94 @@ async function refreshData() {
 }
 
 /* ---------------- Tab 1: Match Screener ---------------- */
+function getHktDateStr(offsetDays = 0) {
+  const d = new Date(Date.now() + 8 * 3600 * 1000 + offsetDays * 86400 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+function getHktWeekdayZh(dateStr) {
+  const ms = Date.parse(`${dateStr}T12:00:00+08:00`);
+  if (!Number.isFinite(ms)) return "";
+  const wd = new Date(ms + 8 * 3600 * 1000).getUTCDay();
+  return ["日", "一", "二", "三", "四", "五", "六"][wd] || "";
+}
+
+function parseFixtureHktMs(item) {
+  const d = (item.date || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const t = /^\d{2}:\d{2}/.test(item.time || "") ? item.time.slice(0, 5) : "12:00";
+  const ms = Date.parse(`${d}T${t}:00+08:00`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function populateDateFilter(fixtures) {
+  const sel = document.getElementById("filter-date");
+  if (!sel) return;
+  const prev = sel.value || "ALL";
+  const todayStr = getHktDateStr(0);
+  const tmrStr = getHktDateStr(1);
+  const yestStr = getHktDateStr(-1);
+
+  const counts = {};
+  for (const fx of fixtures || []) {
+    const d = (fx.date || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d >= yestStr) {
+      counts[d] = (counts[d] || 0) + 1;
+    }
+  }
+  const dates = Object.keys(counts).sort();
+
+  const quickOpts = [
+    `<option value="ALL">全部賽程 (${(fixtures || []).length} 場)</option>`,
+    `<option value="24H">未來 24 小時（今晚／聽朝波）</option>`,
+    `<option value="TODAY">今日 ${todayStr.slice(5)} (${getHktWeekdayZh(todayStr)})</option>`,
+    `<option value="TOMORROW">明日 ${tmrStr.slice(5)} (${getHktWeekdayZh(tmrStr)})</option>`,
+    `<option value="3D">未來 3 日</option>`,
+    `<option value="7D">未來 7 日</option>`,
+  ].join("");
+
+  const dateOpts = dates.length
+    ? `<optgroup label="指定香港開波日期">${dates
+        .map(
+          (d) =>
+            `<option value="${d}">${d.slice(5)} (週${getHktWeekdayZh(d)}) · ${counts[d]} 場</option>`
+        )
+        .join("")}</optgroup>`
+    : "";
+
+  sel.innerHTML = quickOpts + dateOpts;
+  if ([...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+function matchesDateFilter(item, dateFilter) {
+  if (!dateFilter || dateFilter === "ALL") return true;
+  const d = (item.date || "").slice(0, 10);
+  if (!d) return false;
+  const todayStr = getHktDateStr(0);
+  const tmrStr = getHktDateStr(1);
+
+  if (dateFilter === "TODAY") return d === todayStr;
+  if (dateFilter === "TOMORROW") return d === tmrStr;
+  if (dateFilter === "24H") {
+    const ms = parseFixtureHktMs(item);
+    if (ms !== null) {
+      const now = Date.now();
+      return ms >= now - 2 * 3600 * 1000 && ms <= now + 26 * 3600 * 1000;
+    }
+    return d === todayStr || d === tmrStr;
+  }
+  if (dateFilter === "3D") {
+    return d >= todayStr && d <= getHktDateStr(3);
+  }
+  if (dateFilter === "7D") {
+    return d >= todayStr && d <= getHktDateStr(7);
+  }
+  // Exact YYYY-MM-DD match
+  return d === dateFilter;
+}
+
 function debouncedFixtures() {
   clearTimeout(SEARCH_TIMER);
   SEARCH_TIMER = setTimeout(loadFixtures, 180);
@@ -948,6 +1039,7 @@ function renderFormDots(formArr) {
 async function loadFixtures() {
   await ensureReady();
   const league = document.getElementById("filter-league").value;
+  const dateFilter = document.getElementById("filter-date")?.value || "ALL";
   const minEv = Number(document.getElementById("filter-min-ev").value);
   const q = document.getElementById("filter-search").value.trim().toLowerCase();
   const onlyOdds = document.getElementById("filter-only-odds").checked;
@@ -963,6 +1055,7 @@ async function loadFixtures() {
     if (STATIC_SNAPSHOT) {
       list = (STATIC_SNAPSHOT.fixtures || []).filter((item) => {
         if (league !== "ALL" && item.league !== league) return false;
+        if (!matchesDateFilter(item, dateFilter)) return false;
         const an = item.analysis;
         if (
           q &&
@@ -983,7 +1076,17 @@ async function loadFixtures() {
     } else {
       const url = `/api/fixtures?league=${encodeURIComponent(league)}&min_ev=${encodeURIComponent(minEv)}&q=${encodeURIComponent(q)}&only_odds=${onlyOdds ? "1" : "0"}&parlay_only=${parlayOnly ? "1" : "0"}`;
       const data = await apiGet(url);
-      list = data.fixtures || [];
+      const rawList = data.fixtures || [];
+      if (dateFilter === "ALL" && league === "ALL" && !q) {
+        populateDateFilter(rawList);
+      }
+      list = rawList.filter((item) => matchesDateFilter(item, dateFilter));
+    }
+
+    const totalAll = STATIC_SNAPSHOT ? (STATIC_SNAPSHOT.fixtures || []).length : (APP_STATUS?.fixtures_count || list.length);
+    const kpiFx = document.getElementById("kpi-fixtures");
+    if (kpiFx) {
+      kpiFx.textContent = list.length !== totalAll ? `${list.length} / ${totalAll}` : String(list.length);
     }
 
     const valueList = list.filter((x) => x.analysis.best_value_bet && x.analysis.best_value_bet.ev > 0);
