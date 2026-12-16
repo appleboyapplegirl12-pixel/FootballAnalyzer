@@ -9,8 +9,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import requests
-from bs4 import BeautifulSoup
+try:
+    import requests
+except ImportError:  # pragma: no cover - allows offline cache loading without requests
+    requests = None  # type: ignore[assignment]
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:  # pragma: no cover - allows offline cache loading without bs4
+    BeautifulSoup = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -31,6 +38,35 @@ HEADERS = {
 
 RACECARD_URL = "https://racing.hkjc.com/racing/information/Chinese/Racing/RaceCard.aspx"
 RESULTS_URL = "https://racing.hkjc.com/racing/information/Chinese/Racing/LocalResults.aspx"
+
+GOING_KEYWORDS = (
+    "好至快地",
+    "好至黏地",
+    "好地",
+    "快地",
+    "黏地",
+    "黏至軟地",
+    "軟地",
+    "大爛地",
+    "濕慢地",
+    "濕快地",
+    "正常場地",
+)
+
+
+def _require_scraping_deps() -> None:
+    if requests is None or BeautifulSoup is None:
+        raise RuntimeError(
+            "抓取馬會即時網頁需要安裝 requests 與 beautifulsoup4（pip install -r requirements.txt lxml）"
+        )
+
+
+def _make_soup(html_text: str) -> Any:
+    _require_scraping_deps()
+    try:
+        return BeautifulSoup(html_text, "lxml")
+    except Exception:
+        return BeautifulSoup(html_text, "html.parser")
 
 
 def _clean(text: Any) -> str:
@@ -57,12 +93,39 @@ def _parse_time_seconds(val: str) -> float | None:
     parts = re.split(r"[:.]", s)
     try:
         if len(parts) == 3:
-            return int(parts[0]) * 60.0 + int(parts[1]) + int(parts[2]) / 100.0
+            return round(int(parts[0]) * 60.0 + int(parts[1]) + int(parts[2]) / 100.0, 2)
         if len(parts) == 2:
-            return int(parts[0]) + int(parts[1]) / 100.0
+            return round(int(parts[0]) + int(parts[1]) / 100.0, 2)
     except Exception:
         return None
     return None
+
+
+def _parse_lbw(val: str) -> float | None:
+    """Parse HKJC '頭馬距離' (lengths behind winner) into float lengths."""
+    s = _clean(val)
+    if not s or s in ("-", "---"):
+        return 0.0
+    if "鼻" in s:
+        return 0.05
+    if "短馬頭" in s or "短頭" in s:
+        return 0.1
+    if "頭" in s:
+        return 0.2
+    if "頸" in s:
+        return 0.3
+    if "多馬位" in s or "遙遙" in s:
+        return 20.0
+
+    # Handle formats like "1-1/4", "2-3/4", "1/2", "3/4", "2", "1.5"
+    m_mix = re.match(r"^(\d+)-(\d+)/(\d+)$", s)
+    if m_mix:
+        return round(int(m_mix.group(1)) + int(m_mix.group(2)) / max(1, int(m_mix.group(3))), 2)
+    m_frac = re.match(r"^(\d+)/(\d+)$", s)
+    if m_frac:
+        return round(int(m_frac.group(1)) / max(1, int(m_frac.group(2))), 2)
+    num = _to_float(s)
+    return round(num, 2) if num is not None else None
 
 
 def _parse_jockey(raw: str) -> tuple[str, int]:
@@ -74,7 +137,54 @@ def _parse_jockey(raw: str) -> tuple[str, int]:
     return s, 0
 
 
-def _parse_race_header(soup: BeautifulSoup, race_no: int) -> dict[str, Any]:
+def _parse_race_class(text: str) -> str:
+    """Extract HKJC race class with priority on 第X班 & Group races over 盃 in trophy names."""
+    for pattern in (
+        r"(第[一二三四五]班)",
+        r"(一級賽|二級賽|三級賽|表列賽|分級賽|四歲馬|新馬賽|香港經典|打吡)",
+        r"(盃)",
+    ):
+        m = re.search(pattern, text)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _parse_rating_band(text: str) -> tuple[str, int | None, int | None]:
+    """Extract rating band like '60-40', '80+', '(40-0)' -> (band_str, rating_max, rating_min)."""
+    m = re.search(r"評分[:：]?\s*(\d+\s*-\s*\d+|\d+\+)", text)
+    if not m:
+        m = re.search(r"\((\d+\s*-\s*\d+|\d+\+)\)", text)
+    if not m:
+        return "", None, None
+    band = re.sub(r"\s+", "", m.group(1))
+    if "-" in band:
+        parts = band.split("-")
+        hi, lo = int(parts[0]), int(parts[1])
+        return band, max(hi, lo), min(hi, lo)
+    if band.endswith("+"):
+        lo = int(band[:-1])
+        return band, None, lo
+    return band, None, None
+
+
+def _parse_going(text: str) -> str:
+    for g in GOING_KEYWORDS:
+        if g in text:
+            return g
+    return ""
+
+
+def _parse_track_surface(text: str) -> tuple[str, str]:
+    """Extract (surface, track) from HKJC header/race_tab text."""
+    if "全天候" in text or "泥地" in text:
+        return "全天候跑道", "AWT"
+    trk_m = re.search(r'["「“]?([A-C](?:\+\d)?)["」”]?\s*賽道', text)
+    track = trk_m.group(1) if trk_m else "草地"
+    return "草地", track
+
+
+def _parse_race_header(soup: Any, race_no: int) -> dict[str, Any]:
     """Extract race metadata from RaceCard.aspx header block."""
     block_text = ""
     for el in soup.select(".f_fs13, .margin_top10"):
@@ -84,10 +194,16 @@ def _parse_race_header(soup: BeautifulSoup, race_no: int) -> dict[str, Any]:
                 block_text = txt
 
     if not block_text:
-        block_text = _clean(soup.get_text(" ", strip=True))[:1200]
+        full_txt = _clean(soup.get_text(" ", strip=True))
+        m_pos = re.search(rf"第\s*{race_no}\s*場", full_txt)
+        if m_pos:
+            start = max(0, m_pos.start() - 100)
+            block_text = full_txt[start : start + 600]
+        else:
+            block_text = full_txt[:1500]
 
     # Race name
-    name_m = re.search(r"第\s*\d+\s*場\s*-\s*([^\s,，]+)", block_text)
+    name_m = re.search(r"第\s*\d+\s*場\s*[-－]\s*([^\s,，]+)", block_text)
     race_name = name_m.group(1) if name_m else f"第 {race_no} 場"
 
     # Date
@@ -114,27 +230,20 @@ def _parse_race_header(soup: BeautifulSoup, race_no: int) -> dict[str, Any]:
     time_m = re.search(r"\b(\d{1,2}:\d{2})\b", block_text)
     post_time = time_m.group(1) if time_m else ""
 
-    # Surface & Track course
-    if "全天候" in block_text or "泥地" in block_text:
-        surface = "全天候跑道"
-        track = "AWT"
-    else:
-        surface = "草地"
-        trk_m = re.search(r'["「]?([A-C](?:\+\d)?)["」]?\s*賽道', block_text)
-        track = trk_m.group(1) if trk_m else "草地"
+    # Surface, Track & Going
+    surface, track = _parse_track_surface(block_text)
+    going = _parse_going(block_text)
 
     # Distance
     dist_m = re.search(r"(\d{3,4})\s*米", block_text)
     distance = int(dist_m.group(1)) if dist_m else 1200
 
-    # Class & Rating Band
-    cls_m = re.search(r"(第[一二三四五]班|新馬賽|分級賽|一級賽|二級賽|三級賽|四歲馬|盃)", block_text)
-    race_class = cls_m.group(1) if cls_m else ""
-    rat_m = re.search(r"評分[:：]\s*([0-9+\-]+)", block_text)
-    rating_band = rat_m.group(1) if rat_m else ""
+    # Class & Rating Band (prioritize 第X班 over 盃 in trophy race names)
+    race_class = _parse_race_class(block_text)
+    rating_band, rating_max, rating_min = _parse_rating_band(block_text)
 
-    # Prize
-    prize_m = re.search(r"獎金[:：]\s*(\$[\d,]+)", block_text)
+    # Prize (avoid trailing comma)
+    prize_m = re.search(r"獎金[:：]\s*(\$\d{1,3}(?:,\d{3})*)", block_text)
     prize = prize_m.group(1) if prize_m else ""
 
     return {
@@ -147,14 +256,17 @@ def _parse_race_header(soup: BeautifulSoup, race_no: int) -> dict[str, Any]:
         "post_time": post_time,
         "surface": surface,
         "track": track,
+        "going": going,
         "distance": distance,
         "race_class": race_class,
         "rating_band": rating_band,
+        "rating_max": rating_max,
+        "rating_min": rating_min,
         "prize": prize,
     }
 
 
-def _parse_racecard_runners(soup: BeautifulSoup) -> list[dict[str, Any]]:
+def _parse_racecard_runners(soup: Any) -> list[dict[str, Any]]:
     """Parse all runners from table.starter on RaceCard.aspx."""
     tbl = soup.find("table", class_=lambda c: c and "starter" in c)
     if not tbl:
@@ -201,6 +313,8 @@ def _parse_racecard_runners(soup: BeautifulSoup) -> list[dict[str, Any]]:
         last6_raw = _get(cells, ("6次近績",))
         last6 = [x.strip() for x in last6_raw.split("/") if x.strip()] if last6_raw and last6_raw != "-" else []
         best_time_raw = _get(cells, ("最佳時間",))
+        handicap_weight = _to_int(_get(cells, ("負磅",))) or 125
+        effective_weight = max(103, handicap_weight - claim)
 
         runners.append(
             {
@@ -208,15 +322,16 @@ def _parse_racecard_runners(soup: BeautifulSoup) -> list[dict[str, Any]]:
                 "horse_name": horse_name,
                 "brand_no": _get(cells, ("烙號",)),
                 "draw": draw,
-                "weight": _to_int(_get(cells, ("負磅",))) or 125,
+                "weight": handicap_weight,
+                "effective_weight": effective_weight,
                 "jockey": jockey,
                 "jockey_raw": jockey_raw,
                 "claim": claim,
                 "trainer": trainer,
                 "rating": _to_int(_get(cells, ("評分",))),
                 "rating_change": _to_int(_get(cells, ("評分+/-",))) or 0,
-                "body_weight": _to_int(_get(cells, ("排位體重",))),
-                "body_weight_change": _to_int(_get(cells, ("排位體重+/-",))) or 0,
+                "body_weight": _to_int(_get(cells, ("排位體重", "馬匹體重", "體重"))),
+                "body_weight_change": _to_int(_get(cells, ("排位體重+/-", "馬匹體重+/-", "體重+/-"))) or 0,
                 "last6_raw": last6_raw,
                 "last6": last6,
                 "best_time": best_time_raw if best_time_raw not in ("", "-") else None,
@@ -231,15 +346,16 @@ def _parse_racecard_runners(soup: BeautifulSoup) -> list[dict[str, Any]]:
     return runners
 
 
-def fetch_upcoming_meeting(session: requests.Session | None = None) -> dict[str, Any]:
+def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
     """Fetch ALL races of the next upcoming HKJC race meeting."""
+    _require_scraping_deps()
     sess = session or requests.Session()
     resp = sess.get(RACECARD_URL, headers=HEADERS, timeout=18)
     resp.encoding = "utf-8"
     if resp.status_code != 200:
         return {"ok": False, "error": f"無法連線馬會排位表 (HTTP {resp.status_code})", "races": []}
 
-    soup1 = BeautifulSoup(resp.text, "lxml")
+    soup1 = _make_soup(resp.text)
     # Discover all race URLs (RaceNo=1..N)
     race_urls: dict[int, str] = {1: RACECARD_URL}
     racedate_param = ""
@@ -269,7 +385,7 @@ def fetch_upcoming_meeting(session: requests.Session | None = None) -> dict[str,
             r.encoding = "utf-8"
             if r.status_code != 200:
                 return None
-            sp = BeautifulSoup(r.text, "lxml")
+            sp = _make_soup(r.text)
             meta = _parse_race_header(sp, rno)
             runners = _parse_racecard_runners(sp)
             if not runners:
@@ -298,33 +414,141 @@ def fetch_upcoming_meeting(session: requests.Session | None = None) -> dict[str,
     return {"ok": True, "meeting": meeting_info, "races": races}
 
 
-def _parse_running_position(pos_str: str, field_size: int) -> str:
-    """Classify horse running style from HKJC '沿途走位' (e.g. '1 1 1' -> '領放')."""
+def parse_running_style_and_kick(pos_str: str, field_size: int) -> tuple[str, float]:
+    """
+    Classify horse running style and home-straight closing kick from HKJC '沿途走位'.
+
+    Uses all pre-finish sectional positions (not only the first split) so horses that
+    improve mid-race to lead (e.g. '5 1 1 1 4') are properly recognized as '領放'.
+    Returns: (style_label, late_gain_ratio)
+      late_gain_ratio > 0 means closed ground in final split; < 0 means faded.
+    """
     nums = [int(x) for x in re.findall(r"\d+", _clean(pos_str))]
     if not nums:
-        return "未知"
-    early = nums[0]
-    ratio = early / max(4, field_size)
-    if early <= 2:
-        return "領放"
-    if early <= 4 or ratio <= 0.35:
-        return "跟前"
-    if ratio <= 0.68:
-        return "居中"
-    return "後上"
+        return "未知", 0.0
+
+    fs = max(4, int(field_size or 12))
+    if len(nums) >= 2:
+        mid_splits = nums[:-1]
+        late_gain = round((nums[-2] - nums[-1]) / fs, 4)
+    else:
+        mid_splits = nums
+        late_gain = 0.0
+
+    first_pos = mid_splits[0]
+    avg_mid = sum(mid_splits) / len(mid_splits)
+    best_early = min(mid_splits[:2])
+    mid_ratio = avg_mid / fs
+
+    # True leader: led early or took command mid-race and stayed on/near lead
+    if (first_pos <= 2 and avg_mid <= 2.8) or (best_early == 1 and avg_mid <= 3.0):
+        style = "領放"
+    elif avg_mid <= 4.2 or mid_ratio <= 0.36:
+        style = "跟前"
+    elif mid_ratio <= 0.68:
+        style = "居中"
+    else:
+        style = "後上"
+    return style, late_gain
+
+
+def _parse_running_position(pos_str: str, field_size: int) -> str:
+    """Backward-compatible wrapper returning running style label."""
+    style, _ = parse_running_style_and_kick(pos_str, field_size)
+    return style
+
+
+def _extract_results_race_meta(soup: Any, race_no: int) -> dict[str, Any]:
+    """
+    Accurately extract venue_code, surface, track, distance, race_class, rating_band, going
+    from HKJC LocalResults.aspx without getting fooled by top navigation menu text.
+    """
+    venue_code = "HK"
+
+    # 1. Most reliable venue detection: Racecourse=HV or Racecourse=ST in page links
+    for a in soup.find_all("a", href=True):
+        m_vc = re.search(r"Racecourse=(HV|ST)\b", a["href"], re.IGNORECASE)
+        if m_vc:
+            venue_code = m_vc.group(1).upper()
+            break
+
+    # 2. Meeting header block (e.g. "賽事日期: 13/12/2026 沙田")
+    if venue_code == "HK":
+        for sel in (".raceMeeting_select", "span.f_fl.f_fs13", ".f_fs13"):
+            for el in soup.select(sel):
+                txt = _clean(el.get_text(" ", strip=True))
+                if "賽事日期" in txt or f"第 {race_no} 場" in txt or f"第{race_no}場" in txt:
+                    if "跑馬地" in txt:
+                        venue_code = "HV"
+                        break
+                    if "沙田" in txt:
+                        venue_code = "ST"
+                        break
+            if venue_code != "HK":
+                break
+
+    # 3. Extract the dedicated race info block (table.race_tab or div.race_tab)
+    race_info_txt = ""
+    race_tab = soup.select_one(".race_tab")
+    if race_tab:
+        race_info_txt = _clean(race_tab.get_text(" ", strip=True))
+
+    if not race_info_txt:
+        # Fallback: find the smallest table/div containing both "第 X 場" and "米"
+        best_txt = ""
+        for el in soup.find_all(["table", "div"]):
+            txt = _clean(el.get_text(" ", strip=True))
+            if (
+                (f"第 {race_no} 場" in txt or f"第{race_no}場" in txt)
+                and "米" in txt
+                and len(txt) < 1200
+            ):
+                if not best_txt or len(txt) < len(best_txt):
+                    best_txt = txt
+        race_info_txt = best_txt
+
+    if not race_info_txt:
+        # Last resort: locate "第 X 場" anywhere in document body and read the next 500 chars
+        full_txt = _clean(soup.get_text(" ", strip=True))
+        m_pos = re.search(rf"第\s*{race_no}\s*場", full_txt)
+        if m_pos:
+            race_info_txt = full_txt[max(0, m_pos.start() - 80) : m_pos.start() + 600]
+
+    # Secondary venue fallback inside race_info_txt
+    if venue_code == "HK":
+        if "跑馬地" in race_info_txt:
+            venue_code = "HV"
+        elif "沙田" in race_info_txt:
+            venue_code = "ST"
+
+    dist_m = re.search(r"(\d{3,4})\s*米", race_info_txt)
+    distance = int(dist_m.group(1)) if dist_m else 1200
+    surface, track = _parse_track_surface(race_info_txt)
+    race_class = _parse_race_class(race_info_txt)
+    rating_band, rating_max, rating_min = _parse_rating_band(race_info_txt)
+    going = _parse_going(race_info_txt)
+
+    return {
+        "venue_code": venue_code,
+        "surface": surface,
+        "track": track,
+        "distance": distance,
+        "race_class": race_class,
+        "rating_band": rating_band,
+        "rating_max": rating_max,
+        "rating_min": rating_min,
+        "going": going,
+    }
 
 
 def _parse_results_page(html_text: str, date_str: str, race_no: int) -> list[dict[str, Any]]:
     """Parse one race's official results from LocalResults.aspx."""
-    soup = BeautifulSoup(html_text, "lxml")
+    soup = _make_soup(html_text)
     full_txt = _clean(soup.get_text(" ", strip=True))
     if "沒有相關資料" in full_txt:
         return []
 
-    venue_code = "HV" if "跑馬地" in full_txt[:1500] else ("ST" if "沙田" in full_txt[:1500] else "HK")
-    dist_m = re.search(r"(\d{3,4})\s*米", full_txt[:2000])
-    distance = int(dist_m.group(1)) if dist_m else 1200
-    surface = "全天候跑道" if ("全天候" in full_txt[:2000] or "泥地" in full_txt[:2000]) else "草地"
+    meta = _extract_results_race_meta(soup, race_no)
 
     tbl = None
     for t in soup.find_all("table"):
@@ -365,17 +589,26 @@ def _parse_results_page(html_text: str, date_str: str, race_no: int) -> list[dic
         brand_no = bm.group(2) if bm else ""
         jockey, _ = _parse_jockey(_get(cells, "騎師"))
         trainer = _get(cells, "練馬師")
+        actual_weight = _to_int(_get(cells, "負磅"))
+        body_weight = _to_int(_get(cells, "體重"))
         draw = _to_int(_get(cells, "檔位"))
+        lbw_raw = _get(cells, "頭馬距離")
+        lbw = _parse_lbw(lbw_raw) if pla > 1 else 0.0
         run_pos = _get(cells, "走位")
+        finish_time_sec = _parse_time_seconds(_get(cells, "完成時間"))
         win_odds = _to_float(_get(cells, "獨贏"))
-        style = _parse_running_position(run_pos, field_size)
+        style, late_gain = parse_running_style_and_kick(run_pos, field_size)
 
         out.append(
             {
                 "date": date_str,
-                "venue_code": venue_code,
-                "surface": surface,
-                "distance": distance,
+                "venue_code": meta["venue_code"],
+                "surface": meta["surface"],
+                "track": meta["track"],
+                "going": meta["going"],
+                "distance": meta["distance"],
+                "race_class": meta["race_class"],
+                "rating_band": meta["rating_band"],
                 "race_no": race_no,
                 "field_size": field_size,
                 "place": pla,
@@ -383,9 +616,14 @@ def _parse_results_page(html_text: str, date_str: str, race_no: int) -> list[dic
                 "brand_no": brand_no,
                 "jockey": jockey,
                 "trainer": trainer,
+                "actual_weight": actual_weight,
+                "body_weight": body_weight,
                 "draw": draw,
+                "lbw": lbw,
                 "running_pos": run_pos,
                 "style": style,
+                "late_gain": late_gain,
+                "finish_time_sec": finish_time_sec,
                 "win_odds": win_odds,
             }
         )
@@ -393,10 +631,11 @@ def _parse_results_page(html_text: str, date_str: str, race_no: int) -> list[dic
 
 
 def fetch_recent_results(
-    max_meetings: int = 10,
-    session: requests.Session | None = None,
+    max_meetings: int = 16,
+    session: Any = None,
 ) -> list[dict[str, Any]]:
     """Fetch official results from the most recent `max_meetings` HKJC race days."""
+    _require_scraping_deps()
     sess = session or requests.Session()
     try:
         r0 = sess.get(RESULTS_URL, headers=HEADERS, timeout=15)
@@ -406,7 +645,7 @@ def fetch_recent_results(
     except Exception:
         return []
 
-    soup0 = BeautifulSoup(r0.text, "lxml")
+    soup0 = _make_soup(r0.text)
     raw_dates = [o.get_text(strip=True) for o in soup0.select("select option")]
     # Parse dd/mm/yyyy dates strictly in the past (<= today HKT)
     today_hkt = datetime.now(HKT).date()
@@ -445,14 +684,14 @@ def fetch_recent_results(
             recs = _parse_results_page(html_txt, d_iso, 1)
             all_records.extend(recs)
             # Find max race number from links on page
-            sp = BeautifulSoup(html_txt, "lxml")
+            sp = _make_soup(html_txt)
             rnos = set()
             for a in sp.find_all("a", href=True):
                 rm = re.search(r"RaceNo=(\d+)", a["href"], re.IGNORECASE)
                 if rm:
                     rnos.add(int(rm.group(1)))
             max_r = max(rnos) if rnos else 9
-            for rno in range(2, min(max_r, 11) + 1):
+            for rno in range(2, min(max_r, 12) + 1):
                 tasks.append((d_slash, rno))
 
     # Step 2: Fetch R2..RN across meetings politely
@@ -469,8 +708,9 @@ def fetch_recent_results(
     return all_records
 
 
-def refresh_racing_data(max_meetings: int = 10) -> dict[str, Any]:
+def refresh_racing_data(max_meetings: int = 16) -> dict[str, Any]:
     """Fetch upcoming HKJC meeting race cards + recent official results and cache to data/."""
+    _require_scraping_deps()
     sess = requests.Session()
     meeting_data = fetch_upcoming_meeting(session=sess)
     results_data = fetch_recent_results(max_meetings=max_meetings, session=sess)

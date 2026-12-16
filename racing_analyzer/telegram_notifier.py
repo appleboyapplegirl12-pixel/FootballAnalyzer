@@ -6,12 +6,14 @@ import argparse
 import html
 import os
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import requests
+try:
+    import requests
+except ImportError:  # pragma: no cover - allows --dry-run without requests
+    requests = None  # type: ignore[assignment]
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
@@ -52,7 +54,7 @@ def build_racing_telegram_messages(dashboard_url: str | None = None) -> list[str
         lines.append("<b>🔥 全日 Top 3 重心場次</b>")
         for idx, b in enumerate(best_bets, 1):
             lines.append(
-                f"{idx}. <b>R{b['race_no']} {_esc(b['race_name'])}</b> ({_esc(b['post_time'])} HKT, {b['distance']}m)\n"
+                f"{idx}. <b>R{b['race_no']} {_esc(b['race_name'])}</b> ({_esc(b['post_time'])} HKT, {b['distance']}m, {_esc(b.get('competitiveness', ''))})\n"
                 f"   🛡️ 重心膽：<b>#{b['horse_no']} {_esc(b['horse_name'])}</b> "
                 f"(獨贏 {b['win_prob']*100:.0f}% / 位置 {b['place_prob']*100:.0f}% / 公平 {b['fair_win_odds']})\n"
                 f"   🎯 {_esc(b['legs_str'])}"
@@ -67,10 +69,13 @@ def build_racing_telegram_messages(dashboard_url: str | None = None) -> list[str
         if not bk:
             continue
         dk_str = f" ｜ 💎 冷腳：#{dk['horse_no']} {_esc(dk['horse_name'])}" if dk else ""
+        comp_str = f", {_esc(r.get('competitiveness', ''))}" if r.get("competitiveness") else ""
+        qp_top = (rec.get("qp_top") or [])[:1]
+        qp_str = f" ｜ 位置Q：{ _esc(qp_top[0]['pair']) } ({qp_top[0]['prob']*100:.0f}%)" if qp_top else ""
         lines.append(
-            f"• <b>R{r['race_no']}</b> ({_esc(r['post_time'])}, {r['distance']}m, {_esc(r['pace']['type'])})\n"
+            f"• <b>R{r['race_no']}</b> ({_esc(r['post_time'])}, {r['distance']}m, {_esc(r['pace']['type'])}{comp_str})\n"
             f"  🛡️ <b>#{bk['horse_no']} {_esc(bk['horse_name'])}</b> ({bk['win_prob']*100:.0f}%){dk_str}\n"
-            f"  🎯 {_esc(rec.get('banker_legs_str', ''))}"
+            f"  🎯 {_esc(rec.get('banker_legs_str', ''))}{qp_str}"
         )
 
     lines.append("")
@@ -114,27 +119,9 @@ def send_telegram_messages(
                     [{"text": "🏇 打開手機版香港賽馬 Dashboard", "url": dashboard_url}]
                 ]
             }
-        sent = False
-        for attempt in range(1, 5):
-            try:
-                resp = requests.post(url, json=payload, timeout=25)
-                if resp.status_code == 200:
-                    sent = True
-                    break
-                print(
-                    f"Telegram send attempt {attempt}/4 failed ({resp.status_code}): {resp.text}",
-                    file=sys.stderr,
-                )
-                if resp.status_code not in (429, 500, 502, 503, 504):
-                    break
-            except requests.RequestException as exc:
-                print(
-                    f"Telegram network error attempt {attempt}/4: {exc}",
-                    file=sys.stderr,
-                )
-            if attempt < 4:
-                time.sleep(attempt * 2)
-        if not sent:
+        resp = requests.post(url, json=payload, timeout=20)
+        if resp.status_code != 200:
+            print(f"Telegram send failed ({resp.status_code}): {resp.text}", file=sys.stderr)
             all_ok = False
     return all_ok
 

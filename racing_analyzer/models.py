@@ -1,4 +1,4 @@
-"""8-Factor HKJC Horse Racing Quantitative Model (Conditional Logit + Harville)."""
+"""10-Factor HKJC Horse Racing Quantitative Model (Conditional Logit + Discounted Harville)."""
 
 from __future__ import annotations
 
@@ -7,55 +7,153 @@ import re
 from collections import Counter, defaultdict
 from typing import Any
 
+from data_fetcher import parse_running_style_and_kick
+
+DEFAULT_WEIGHTS: dict[str, float] = {
+    "form": 0.22,
+    "market_class": 0.14,
+    "jockey": 0.15,
+    "trainer": 0.11,
+    "draw": 0.11,
+    "pace": 0.09,
+    "weight": 0.07,
+    "speed_cd": 0.05,
+    "gear": 0.04,
+    "consistency": 0.02,
+}
+
+DEFAULT_BETA = 0.095
+# Lo & Bacon-Shone (1994) Discounted Harville exponents validated on HKJC racing
+HARVILLE_GAMMA_2 = 0.84
+HARVILLE_GAMMA_3 = 0.74
+
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(v)))
 
 
+def _parse_band_bounds(race: dict[str, Any]) -> tuple[int | None, int | None]:
+    """Return (rating_max, rating_min) from race metadata or rating_band string."""
+    rmax = race.get("rating_max")
+    rmin = race.get("rating_min")
+    if rmax is not None or rmin is not None:
+        return rmax, rmin
+    band = str(race.get("rating_band") or "").strip()
+    if "-" in band:
+        parts = re.findall(r"\d+", band)
+        if len(parts) >= 2:
+            a, b = int(parts[0]), int(parts[1])
+            return max(a, b), min(a, b)
+    if band.endswith("+"):
+        m = re.search(r"\d+", band)
+        if m:
+            return None, int(m.group(0))
+    return None, None
+
+
 def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build Empirical-Bayes smoothed Jockey, Trainer, Combo, and Horse running style stats."""
+    """
+    Build Empirical-Bayes smoothed Jockey, Trainer, Venue/Surface specialty,
+    Jockey-Trainer Combo, Horse running style / late kick, and Market Strength stats.
+    """
     j_starts: Counter[str] = Counter()
     j_wins: Counter[str] = Counter()
     j_top3: Counter[str] = Counter()
+    jv_starts: Counter[tuple[str, str]] = Counter()
+    jv_wins: Counter[tuple[str, str]] = Counter()
+    jv_top3: Counter[tuple[str, str]] = Counter()
 
     t_starts: Counter[str] = Counter()
     t_wins: Counter[str] = Counter()
     t_top3: Counter[str] = Counter()
+    tv_starts: Counter[tuple[str, str]] = Counter()
+    tv_wins: Counter[tuple[str, str]] = Counter()
+    tv_top3: Counter[tuple[str, str]] = Counter()
+    ts_starts: Counter[tuple[str, str]] = Counter()
+    ts_top3: Counter[tuple[str, str]] = Counter()
 
     jt_starts: Counter[tuple[str, str]] = Counter()
+    jt_wins: Counter[tuple[str, str]] = Counter()
     jt_top3: Counter[tuple[str, str]] = Counter()
 
     horse_styles: dict[str, list[str]] = defaultdict(list)
-    horse_recent_odds: dict[str, list[float]] = defaultdict(list)
+    horse_kicks: dict[str, list[float]] = defaultdict(list)
+    horse_runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     for r in results:
         pla = r.get("place") or 99
+        fs = max(4, int(r.get("field_size") or 12))
         j = r.get("jockey") or ""
         t = r.get("trainer") or ""
+        vc = r.get("venue_code") or "HK"
+        surf = r.get("surface") or "草地"
+
         if j:
             j_starts[j] += 1
             if pla == 1:
                 j_wins[j] += 1
             if pla <= 3:
                 j_top3[j] += 1
+            if vc in ("HV", "ST"):
+                jv_starts[(j, vc)] += 1
+                if pla == 1:
+                    jv_wins[(j, vc)] += 1
+                if pla <= 3:
+                    jv_top3[(j, vc)] += 1
+
         if t:
             t_starts[t] += 1
             if pla == 1:
                 t_wins[t] += 1
             if pla <= 3:
                 t_top3[t] += 1
+            if vc in ("HV", "ST"):
+                tv_starts[(t, vc)] += 1
+                if pla == 1:
+                    tv_wins[(t, vc)] += 1
+                if pla <= 3:
+                    tv_top3[(t, vc)] += 1
+            ts_starts[(t, surf)] += 1
+            if pla <= 3:
+                ts_top3[(t, surf)] += 1
+
         if j and t:
             jt_starts[(j, t)] += 1
+            if pla == 1:
+                jt_wins[(j, t)] += 1
             if pla <= 3:
                 jt_top3[(j, t)] += 1
 
-        # Track horse style by brand_no and horse_name
-        style = r.get("style")
+        # Dynamically re-classify running style & closing kick if running_pos is available
+        run_pos = r.get("running_pos") or ""
+        if run_pos:
+            style, late_gain = parse_running_style_and_kick(run_pos, fs)
+        else:
+            style = r.get("style") or "未知"
+            late_gain = float(r.get("late_gain") or 0.0)
+
+        run_summary = {
+            "date": r.get("date", ""),
+            "venue_code": vc,
+            "surface": surf,
+            "distance": r.get("distance"),
+            "place": pla,
+            "field_size": fs,
+            "win_odds": float(r["win_odds"]) if r.get("win_odds") else None,
+            "lbw": float(r["lbw"]) if r.get("lbw") is not None else None,
+            "late_gain": late_gain,
+            "style": style,
+        }
+
+        seen_keys: set[str] = set()
         for key in (r.get("brand_no"), r.get("horse_name")):
-            if key and style and style != "未知":
+            if not key or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            if style and style != "未知":
                 horse_styles[key].append(style)
-            if key and r.get("win_odds"):
-                horse_recent_odds[key].append(float(r["win_odds"]))
+            horse_kicks[key].append(late_gain)
+            horse_runs[key].append(run_summary)
 
     # Empirical-Bayes smoothed rates (prior: 8.5% win, 25.5% top-3 over m=14 virtual rides)
     m_prior = 14.0
@@ -68,6 +166,20 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
         p3 = j_top3[j]
         sm_w = (w + m_prior * p_win_prior) / (n + m_prior)
         sm_p3 = (p3 + m_prior * p_top3_prior) / (n + m_prior)
+        venue_stats = {}
+        for vc in ("HV", "ST"):
+            vn = jv_starts[(j, vc)]
+            if vn >= 4:
+                # Shrink venue-specific rate toward the jockey's own overall smoothed rate
+                v_sm_w = (jv_wins[(j, vc)] + 10.0 * sm_w) / (vn + 10.0)
+                v_sm_p3 = (jv_top3[(j, vc)] + 10.0 * sm_p3) / (vn + 10.0)
+                venue_stats[vc] = {
+                    "starts": vn,
+                    "wins": jv_wins[(j, vc)],
+                    "top3": jv_top3[(j, vc)],
+                    "sm_win": round(v_sm_w, 4),
+                    "sm_top3": round(v_sm_p3, 4),
+                }
         jockeys[j] = {
             "name": j,
             "starts": n,
@@ -77,6 +189,7 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
             "top3_rate": round(p3 / n, 4),
             "sm_win": round(sm_w, 4),
             "sm_top3": round(sm_p3, 4),
+            "by_venue": venue_stats,
         }
 
     trainers: dict[str, dict[str, Any]] = {}
@@ -85,6 +198,25 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
         p3 = t_top3[t]
         sm_w = (w + m_prior * p_win_prior) / (n + m_prior)
         sm_p3 = (p3 + m_prior * p_top3_prior) / (n + m_prior)
+        venue_stats = {}
+        for vc in ("HV", "ST"):
+            vn = tv_starts[(t, vc)]
+            if vn >= 4:
+                v_sm_w = (tv_wins[(t, vc)] + 10.0 * sm_w) / (vn + 10.0)
+                v_sm_p3 = (tv_top3[(t, vc)] + 10.0 * sm_p3) / (vn + 10.0)
+                venue_stats[vc] = {
+                    "starts": vn,
+                    "wins": tv_wins[(t, vc)],
+                    "top3": tv_top3[(t, vc)],
+                    "sm_win": round(v_sm_w, 4),
+                    "sm_top3": round(v_sm_p3, 4),
+                }
+        awt_n = ts_starts[(t, "全天候跑道")]
+        awt_sm_p3 = (
+            round((ts_top3[(t, "全天候跑道")] + 8.0 * sm_p3) / (awt_n + 8.0), 4)
+            if awt_n >= 3
+            else None
+        )
         trainers[t] = {
             "name": t,
             "starts": n,
@@ -94,24 +226,37 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
             "top3_rate": round(p3 / n, 4),
             "sm_win": round(sm_w, 4),
             "sm_top3": round(sm_p3, 4),
+            "by_venue": venue_stats,
+            "awt_sm_top3": awt_sm_p3,
         }
 
+    # Empirical-Bayes smoothed Jockey x Trainer combos (prior = 25.5% top3 over m=6 virtual rides)
     combos: dict[str, dict[str, Any]] = {}
     for (j, t), n in jt_starts.items():
         if n >= 3:
+            w = jt_wins[(j, t)]
             p3 = jt_top3[(j, t)]
+            sm_p3 = (p3 + 6.0 * p_top3_prior) / (n + 6.0)
             combos[f"{j}|||{t}"] = {
                 "starts": n,
+                "wins": w,
                 "top3": p3,
                 "top3_rate": round(p3 / n, 4),
+                "sm_top3": round(sm_p3, 4),
             }
 
-    # Determine dominant running style per horse (recent 3 runs)
+    # Dominant running style (weighted recent 3 runs) & average closing kick per horse
     dominant_style: dict[str, str] = {}
+    avg_late_gain: dict[str, float] = {}
     for k, styles in horse_styles.items():
         recent = styles[-3:]
-        cnt = Counter(recent)
-        dominant_style[k] = cnt.most_common(1)[0][0]
+        weighted: Counter[str] = Counter()
+        for idx, st in enumerate(recent, start=1):
+            weighted[st] += idx  # most recent run gets highest weight
+        dominant_style[k] = weighted.most_common(1)[0][0]
+    for k, kicks in horse_kicks.items():
+        recent_k = kicks[-3:]
+        avg_late_gain[k] = round(sum(recent_k) / max(1, len(recent_k)), 4)
 
     jockey_board = sorted(
         [v for v in jockeys.values() if v["starts"] >= 5],
@@ -129,15 +274,22 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
         "trainers": trainers,
         "combos": combos,
         "dominant_style": dominant_style,
+        "avg_late_gain": avg_late_gain,
+        "horse_runs": dict(horse_runs),
         "jockey_board": jockey_board[:25],
         "trainer_board": trainer_board[:25],
     }
 
 
-def _score_recent_form(last6: list[str]) -> tuple[float, list[str]]:
-    """Score last 6 runs (leftmost = most recent in HKJC RaceCard)."""
+def _score_recent_form(
+    last6: list[str], past_runs: list[dict[str, Any]] | None = None
+) -> tuple[float, float, list[str]]:
+    """
+    Score last 6 runs (leftmost = most recent in HKJC RaceCard) plus consistency score.
+    Returns (form_score, consistency_score, tags).
+    """
     if not last6:
-        return 46.0, ["初出新馬"]
+        return 46.0, 48.0, ["初出新馬"]
 
     place_points = {1: 100.0, 2: 84.0, 3: 70.0, 4: 58.0, 5: 48.0, 6: 40.0, 7: 33.0, 8: 27.0}
     decay_weights = [0.34, 0.24, 0.16, 0.11, 0.08, 0.07]
@@ -146,7 +298,7 @@ def _score_recent_form(last6: list[str]) -> tuple[float, list[str]]:
     den_sum = 0.0
     parsed_runs: list[int] = []
     for idx, raw in enumerate(last6[:6]):
-        m = re.search(r"\d+", raw)
+        m = re.search(r"\d+", str(raw))
         if not m:
             continue
         pla = int(m.group(0))
@@ -157,12 +309,12 @@ def _score_recent_form(last6: list[str]) -> tuple[float, list[str]]:
         den_sum += w
 
     if den_sum <= 0:
-        return 46.0, []
+        return 46.0, 48.0, []
 
     score = num_sum / den_sum
     tags: list[str] = []
     if parsed_runs and parsed_runs[0] == 1:
-        score += 5.0
+        score += 4.5
         tags.append("上仗冠軍")
     elif parsed_runs and parsed_runs[0] <= 3:
         score += 2.5
@@ -172,70 +324,224 @@ def _score_recent_form(last6: list[str]) -> tuple[float, list[str]]:
     if recent3_top3 >= 2:
         score += 4.0
         tags.append("近3仗準繩")
-    return _clamp(score, 15.0, 99.0), tags
+
+    # Improving trend bonus: last run beat previous 2-run average by >= 3 places
+    if len(parsed_runs) >= 3:
+        prev_avg = (parsed_runs[1] + parsed_runs[2]) / 2.0
+        if prev_avg - parsed_runs[0] >= 3.0 and parsed_runs[0] <= 5:
+            score += 3.0
+            tags.append("狀態回勇")
+
+    # LBW close-finish bonus from detailed recent_results (e.g. finished 4th-6th but within 2 lengths)
+    if past_runs:
+        latest = past_runs[-1]
+        lbw = latest.get("lbw")
+        if lbw is not None and 2 <= (latest.get("place") or 99) <= 6 and lbw <= 2.25:
+            score += 3.5
+
+    # Consistency score: % of recent runs finishing Top 5 vs chronic bottom-half
+    top5_rate = sum(1 for p in parsed_runs if p <= 5) / len(parsed_runs)
+    tail_rate = sum(1 for p in parsed_runs if p >= 10) / len(parsed_runs)
+    consistency_s = _clamp(42.0 + top5_rate * 48.0 - tail_rate * 26.0, 15.0, 95.0)
+
+    return _clamp(score, 15.0, 99.0), consistency_s, tags
 
 
-def _score_draw_bias(venue_code: str, surface: str, distance: int, draw: int, field_size: int) -> tuple[float, str | None]:
-    """HKJC venue x distance draw bias score (0-100, 50 = neutral)."""
+def _score_market_and_class(
+    runner: dict[str, Any],
+    race: dict[str, Any],
+    past_runs: list[dict[str, Any]],
+) -> tuple[float, list[dict[str, str]]]:
+    """
+    Factor 2: Horse historical market strength (from recent starting odds & beating market)
+    + HKJC Class Drop / Rating-Band positioning + Season Stakes quality.
+    """
+    score = 50.0
+    tags: list[dict[str, str]] = []
+
+    # 1. Historical starting-odds market respect & beat-expectation performance
+    odds_runs = [x for x in past_runs[-3:] if x.get("win_odds") and x["win_odds"] > 1.0]
+    if odds_runs:
+        # Decay weights: most recent run matters most
+        ws = [1.0, 1.5, 2.2][-len(odds_runs) :]
+        implied_sum = 0.0
+        beat_sum = 0.0
+        w_tot = sum(ws)
+        for run, w in zip(odds_runs, ws):
+            odd = float(run["win_odds"])
+            fs = max(6, int(run.get("field_size") or 12))
+            pla = int(run.get("place") or fs)
+            # Market implied strength: log-scaled around typical HKJC median ~12.0
+            # odd=3.0 -> +1.38, odd=12.0 -> 0.0, odd=50.0 -> -1.43
+            mkt_strength = math.log(12.0 / max(1.3, odd))
+            implied_sum += w * mkt_strength
+
+            # Did horse outperform its odds? Compare actual finish percentile vs market percentile
+            actual_pct = 1.0 - (pla - 1) / max(1, fs - 1)
+            # Rough expected finish percentile from odds (favorite ~0.78, 12x ~0.48, 50x ~0.22)
+            exp_pct = _clamp(0.48 + 0.16 * mkt_strength, 0.15, 0.85)
+            beat_sum += w * (actual_pct - exp_pct)
+
+        avg_mkt = implied_sum / w_tot
+        avg_beat = beat_sum / w_tot
+        score += _clamp(avg_mkt * 14.5, -20.0, 24.0)
+        score += _clamp(avg_beat * 22.0, -8.0, 12.0)
+
+        latest_odd = float(odds_runs[-1]["win_odds"])
+        if latest_odd <= 5.0:
+            tags.append({"text": f"上仗熱捧({latest_odd:.1f}倍)", "tone": "gold"})
+        elif avg_beat >= 0.25 and (odds_runs[-1].get("place") or 99) <= 4:
+            tags.append({"text": "冷門跑近", "tone": "emerald"})
+
+    # 2. Rating-band & Class Drop / Class Rise momentum
+    rating = runner.get("rating")
+    rc = runner.get("rating_change") or 0
+    rmax, rmin = _parse_band_bounds(race)
+    if rating is not None and rmax is not None:
+        band_span = max(10, rmax - (rmin or 0))
+        rel_rating = (rating - (rmin or 0)) / band_span  # 1.0 = top of class, 0.0 = bottom
+
+        # Classic HKJC Class Dropper: dropped in rating to sit right at the top of a lower class
+        if rating >= rmax - 2 and rc < 0:
+            score += 11.0
+            tags.append({"text": "降班着數", "tone": "emerald"})
+        elif rmin is not None and rating <= rmin + 2 and rc >= 5:
+            # Newly promoted up in class after a big rating hike
+            score -= 4.5
+            tags.append({"text": "初升班考驗", "tone": "rose"})
+        else:
+            # Mild edge for horses sitting comfortably in upper half of class
+            score += (rel_rating - 0.5) * 6.0
+
+    # Positive rating momentum (winning/placing form) when not over-penalized
+    if 2 <= rc <= 6:
+        score += 3.0
+    elif rc >= 7:
+        score += 1.5  # strong winner but carrying heavy rating hike
+
+    # 3. Season stakes quality indicator
+    stakes = runner.get("season_stakes") or 0
+    if stakes >= 800_000:
+        score += 4.0
+    elif stakes >= 300_000:
+        score += 2.0
+
+    return _clamp(score, 18.0, 96.0), tags
+
+
+def _score_draw_bias(
+    venue_code: str,
+    surface: str,
+    track: str,
+    distance: int,
+    draw: int,
+    field_size: int,
+) -> tuple[float, str | None]:
+    """
+    HKJC venue x surface x rail-course (A/B/C/C+3) x distance draw bias score (0-100, 50 = neutral).
+    """
     rel = (draw - 1) / max(1, field_size - 1)  # 0.0 = rail (draw 1), 1.0 = widest draw
+    trk_upper = (track or "").upper()
+    # Narrower C / C+3 turf rail settings magnify inside-draw advantage around bends
+    rail_mult = 1.18 if trk_upper.startswith("C") else (1.07 if trk_upper.startswith("B") else 1.0)
 
     # Sha Tin 1000m straight course: OUTSIDE draws strongly favored!
     if venue_code == "ST" and surface == "草地" and distance == 1000:
-        score = 32.0 + rel * 44.0
+        score = 30.0 + rel * 48.0
         if draw >= max(9, field_size - 3):
-            return _clamp(score, 20, 88), "直路外檔着數"
+            return _clamp(score, 20, 90), "直路外檔着數"
         if draw <= 3:
-            return _clamp(score, 20, 88), "直路內檔蝕位"
-        return _clamp(score, 20, 88), None
+            return _clamp(score, 20, 90), "直路內檔蝕位"
+        return _clamp(score, 20, 90), None
 
-    # Happy Valley: tight turns -> INNER draws strongly favored!
+    # Happy Valley: tight turns -> INNER draws strongly favored (especially C / C+3)!
     if venue_code == "HV":
-        strength = 38.0 if distance in (1000, 1200, 1650) else 28.0
-        score = (50.0 + strength * 0.55) - rel * strength
+        base_strength = 40.0 if distance in (1000, 1200, 1650) else 28.0
+        strength = base_strength * rail_mult
+        score = (50.0 + strength * 0.54) - rel * strength
         if draw <= 4:
-            return _clamp(score, 20, 88), "谷草有利內檔"
+            lbl = f"谷草{trk_upper}有利內檔" if trk_upper.startswith("C") else "谷草有利內檔"
+            return _clamp(score, 18, 92), lbl
         if draw >= max(10, field_size - 2):
-            return _clamp(score, 20, 88), "谷草大外檔蝕"
-        return _clamp(score, 20, 88), None
+            return _clamp(score, 18, 92), "谷草大外檔蝕"
+        return _clamp(score, 18, 92), None
 
-    # Sha Tin turns & All-Weather Track: moderate inner-to-mid draw advantage
-    strength = 26.0 if distance <= 1650 else 16.0
+    # Sha Tin All-Weather Track (AWT): inner-to-mid draws favored in 1200m/1650m
+    if surface == "全天候跑道":
+        strength = 28.0 if distance <= 1650 else 18.0
+        score = (50.0 + strength * 0.45) - rel * strength
+        if draw <= 4:
+            return _clamp(score, 24, 84), "泥地有利內檔"
+        if draw >= max(11, field_size - 1):
+            return _clamp(score, 24, 84), "泥地外檔蝕位"
+        return _clamp(score, 24, 84), None
+
+    # Sha Tin Turf turns: moderate inner-to-mid advantage, amplified on C / C+3
+    base_strength = 28.0 if distance in (1200, 1600, 1800) else (22.0 if distance <= 1400 else 16.0)
+    strength = base_strength * rail_mult
     score = (50.0 + strength * 0.45) - rel * strength
-    if draw <= 4 and distance <= 1650:
-        return _clamp(score, 25, 82), "有利內檔"
-    if draw >= max(12, field_size - 1) and distance <= 1650:
-        return _clamp(score, 25, 82), "外檔略蝕"
-    return _clamp(score, 25, 82), None
+    if draw <= 4 and distance <= 1800:
+        return _clamp(score, 22, 86), "有利內檔"
+    if draw >= max(12, field_size - 1) and distance <= 1800:
+        return _clamp(score, 22, 86), "外檔略蝕"
+    return _clamp(score, 22, 86), None
 
 
-def _detect_gear_signal(gear: str) -> tuple[float, str | None]:
-    """Detect first-time or re-applied positive HKJC gear changes (e.g. B1, CP1, TT1, V1)."""
+def _detect_gear_signal(gear: str, last6: list[str] | None = None) -> tuple[float, str | None]:
+    """Detect first-time, re-applied, or removed HKJC gear changes (e.g. B1, CP1, TT1, V1, B-)."""
     g = (gear or "").upper()
     if not g or g == "-":
         return 50.0, None
     tokens = [t.strip() for t in re.split(r"[/,\s]+", g) if t.strip()]
     first_map = {
-        "B1": (74.0, "初戴眼罩 B1"),
-        "CP1": (70.0, "初戴羊毛面箍 CP1"),
-        "V1": (68.0, "初戴開縫眼罩 V1"),
-        "TT1": (66.0, "初綁舌帶 TT1"),
-        "P1": (65.0, "初戴防沙眼罩 P1"),
-        "XB1": (64.0, "初戴交叉鼻箍"),
-        "B2": (64.0, "重戴眼罩 B2"),
+        "B1": (76.0, "初戴眼罩 B1"),
+        "CP1": (72.0, "初戴羊毛面箍 CP1"),
+        "V1": (70.0, "初戴開縫眼罩 V1"),
+        "TT1": (67.0, "初綁舌帶 TT1"),
+        "P1": (66.0, "初戴防沙眼罩 P1"),
+        "XB1": (65.0, "初戴交叉鼻箍"),
+        "H1": (63.0, "初戴頭罩 H1"),
+        "SR1": (62.0, "初戴防沙眼罩 SR1"),
+        "B2": (65.0, "重戴眼罩 B2"),
+        "CP2": (63.0, "重戴面箍 CP2"),
     }
     for tok in tokens:
         if tok in first_map:
             return first_map[tok]
-    return 52.0, None
+
+    # Gear removal (e.g. B-, CP-, V-): subtle tactical switch
+    remove_map = {
+        "B-": (57.0, "除去眼罩 B-"),
+        "CP-": (56.0, "除去面箍 CP-"),
+        "V-": (56.0, "除去開縫眼罩 V-"),
+    }
+    for tok in tokens:
+        if tok in remove_map:
+            return remove_map[tok]
+
+    return 51.0, None
 
 
-def _harville_place_probs(win_probs: list[float], place_spots: int = 3) -> list[float]:
-    """Compute exact Place probabilities (Top 3 or Top 2) via Harville formula."""
+def _discounted_harville_place_probs(
+    win_probs: list[float],
+    place_spots: int = 3,
+    gamma2: float = HARVILLE_GAMMA_2,
+    gamma3: float = HARVILLE_GAMMA_3,
+) -> list[float]:
+    """
+    Compute Place probabilities (Top 3 or Top 2) via Lo & Bacon-Shone Discounted Harville.
+    Using gamma < 1 corrects classic Harville over-concentration on favorites and
+    improves HKJC Place / Quinella probability calibration.
+    """
     n = len(win_probs)
     if n <= place_spots:
         return [1.0 for _ in win_probs]
 
-    # Exact Harville for Top 2 & Top 3 (n <= 14 -> O(n^3) = ~2700 ops, <0.2ms!)
+    w2 = [max(1e-9, p) ** gamma2 for p in win_probs]
+    w3 = [max(1e-9, p) ** gamma3 for p in win_probs]
+    sum_w2 = sum(w2)
+    sum_w3 = sum(w3)
+
     place_p = [0.0] * n
     for i in range(n):
         pi = win_probs[i]
@@ -245,32 +551,54 @@ def _harville_place_probs(win_probs: list[float], place_spots: int = 3) -> list[
             if j == i:
                 continue
             pj = win_probs[j]
-            rem1 = max(1e-9, 1.0 - pj)
-            p_j_then_i = pj * (pi / rem1)
+            rem2_j = max(1e-9, sum_w2 - w2[j])
+            p_j_then_i = pj * (w2[i] / rem2_j)
             p2 += p_j_then_i
             if place_spots >= 3:
                 for k in range(n):
                     if k == i or k == j:
                         continue
-                    pk = win_probs[k]
-                    rem2 = max(1e-9, 1.0 - pj - pk)
-                    p3 += pj * (pk / rem1) * (pi / rem2)
+                    rem3_jk = max(1e-9, sum_w3 - w3[j] - w3[k])
+                    p3 += pj * (w2[k] / rem2_j) * (w3[i] / rem3_jk)
         place_p[i] = _clamp(pi + p2 + (p3 if place_spots >= 3 else 0.0), 0.01, 0.99)
     return place_p
 
 
-def _harville_quinella_pairs(
-    runners_scored: list[dict[str, Any]], top_k: int = 6
-) -> list[dict[str, Any]]:
-    """Compute top Quinella (連贏: top 2 in either order) probabilities via Harville."""
-    cands = runners_scored[:top_k]
-    pairs = []
-    for a_idx in range(len(cands)):
-        for b_idx in range(a_idx + 1, len(cands)):
-            ra, rb = cands[a_idx], cands[b_idx]
-            pa, pb = ra["win_prob"], rb["win_prob"]
-            q_prob = pa * (pb / max(1e-9, 1.0 - pa)) + pb * (pa / max(1e-9, 1.0 - pb))
-            pairs.append(
+def _harville_place_probs(win_probs: list[float], place_spots: int = 3) -> list[float]:
+    """Backward-compatible alias using Discounted Harville."""
+    return _discounted_harville_place_probs(win_probs, place_spots=place_spots)
+
+
+def _discounted_harville_exotics(
+    runners_scored: list[dict[str, Any]],
+    top_k: int = 6,
+    gamma2: float = HARVILLE_GAMMA_2,
+    gamma3: float = HARVILLE_GAMMA_3,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Compute top Quinella (連贏: top 2 in either order) and Quinella Place (位置Q: both in top 3)
+    probabilities using Discounted Harville.
+    """
+    all_wp = [r["win_prob"] for r in runners_scored]
+    n = len(all_wp)
+    w2 = [max(1e-9, p) ** gamma2 for p in all_wp]
+    w3 = [max(1e-9, p) ** gamma3 for p in all_wp]
+    sum_w2 = sum(w2)
+    sum_w3 = sum(w3)
+
+    limit = min(top_k, n)
+    q_pairs: list[dict[str, Any]] = []
+    qp_pairs: list[dict[str, Any]] = []
+
+    for a in range(limit):
+        for b in range(a + 1, limit):
+            ra, rb = runners_scored[a], runners_scored[b]
+            pa, pb = all_wp[a], all_wp[b]
+            rem2_a = max(1e-9, sum_w2 - w2[a])
+            rem2_b = max(1e-9, sum_w2 - w2[b])
+            # Exact Quinella: (a 1st, b 2nd) + (b 1st, a 2nd)
+            q_prob = pa * (w2[b] / rem2_a) + pb * (w2[a] / rem2_b)
+            q_pairs.append(
                 {
                     "pair": f"{ra['horse_no']} {ra['horse_name']} + {rb['horse_no']} {rb['horse_name']}",
                     "nos": [ra["horse_no"], rb["horse_no"]],
@@ -278,23 +606,108 @@ def _harville_quinella_pairs(
                     "fair_odds": round(1.0 / max(q_prob, 0.005), 1),
                 }
             )
-    pairs.sort(key=lambda x: x["prob"], reverse=True)
-    return pairs[:5]
+
+            # Exact Quinella Place (both finish in top 3, n >= 8 else same as Quinella)
+            if n >= 8:
+                qp_prob = q_prob
+                # Add cases where 3rd horse c splits them: (a,c,b), (b,c,a), (c,a,b), (c,b,a)
+                for c in range(n):
+                    if c == a or c == b:
+                        continue
+                    pc = all_wp[c]
+                    rem2_c = max(1e-9, sum_w2 - w2[c])
+                    rem3_ac = max(1e-9, sum_w3 - w3[a] - w3[c])
+                    rem3_bc = max(1e-9, sum_w3 - w3[b] - w3[c])
+                    qp_prob += (
+                        pa * (w2[c] / rem2_a) * (w3[b] / rem3_ac)
+                        + pb * (w2[c] / rem2_b) * (w3[a] / rem3_bc)
+                        + pc * (w2[a] / rem2_c) * (w3[b] / rem3_ac)
+                        + pc * (w2[b] / rem2_c) * (w3[a] / rem3_bc)
+                    )
+                qp_prob = _clamp(qp_prob, 0.005, 0.95)
+            else:
+                qp_prob = q_prob
+
+            qp_pairs.append(
+                {
+                    "pair": f"{ra['horse_no']} {ra['horse_name']} + {rb['horse_no']} {rb['horse_name']}",
+                    "nos": [ra["horse_no"], rb["horse_no"]],
+                    "prob": round(qp_prob, 4),
+                    "fair_odds": round(1.0 / max(qp_prob, 0.005), 1),
+                }
+            )
+
+    q_pairs.sort(key=lambda x: x["prob"], reverse=True)
+    qp_pairs.sort(key=lambda x: x["prob"], reverse=True)
+    return q_pairs[:5], qp_pairs[:5]
 
 
-def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, Any]:
-    """Score every runner in one HKJC race and output Win/Place/Quinella predictions + Pace Map."""
+def blend_with_market_odds(
+    runners: list[dict[str, Any]],
+    odds_map: dict[int, float],
+    model_weight: float = 0.35,
+    default_overround: float = 1.21,
+) -> dict[int, dict[str, float]]:
+    """
+    De-vig HKJC Win odds and blend with model Win probabilities.
+    Used identically in backtester.py and frontend live-odds calculator.
+    """
+    entered = [r for r in runners if (odds_map.get(r["horse_no"]) or 0) > 1.0]
+    overround = default_overround
+    if len(entered) >= max(6, int(len(runners) * 0.75)):
+        inv_sum = sum(1.0 / odds_map[r["horse_no"]] for r in entered)
+        if inv_sum > 1.0:
+            overround = inv_sum
+
+    out: dict[int, dict[str, float]] = {}
+    for r in runners:
+        hno = r["horse_no"]
+        odd = odds_map.get(hno)
+        if not odd or odd <= 1.0:
+            continue
+        mkt_p = min(0.85, (1.0 / odd) / overround)
+        blended_p = model_weight * float(r["win_prob"]) + (1.0 - model_weight) * mkt_p
+        ev = blended_p * odd - 1.0
+        kelly_pct = min(0.05, (ev / max(0.05, odd - 1.0)) * 0.25) * 100.0 if ev > 0 else 0.0
+        out[hno] = {
+            "odd": round(float(odd), 2),
+            "mkt_prob": round(mkt_p, 4),
+            "blended_prob": round(blended_p, 4),
+            "fair_odds": round(1.0 / max(blended_p, 0.005), 2),
+            "ev": round(ev, 4),
+            "kelly_pct": round(kelly_pct, 2),
+        }
+    return out
+
+
+def analyze_race(
+    race: dict[str, Any],
+    hist_stats: dict[str, Any],
+    weights: dict[str, float] | None = None,
+    beta: float = DEFAULT_BETA,
+) -> dict[str, Any]:
+    """Score every runner in one HKJC race and output Win/Place/Quinella/QP predictions + Pace Map."""
     runners = race.get("runners", [])
     n = len(runners)
     if n == 0:
         return {**race, "runners": [], "pace": {}, "recommendations": {}}
 
+    w_cfg = dict(DEFAULT_WEIGHTS)
+    if weights:
+        w_cfg.update(weights)
+    w_sum = sum(w_cfg.values()) or 1.0
+    w_cfg = {k: v / w_sum for k, v in w_cfg.items()}
+
     venue_code = race.get("venue_code", "HV")
     surface = race.get("surface", "草地")
+    track = race.get("track", "草地")
     distance = int(race.get("distance") or 1200)
 
     # 1. Assign running styles & build Race Pace Forecast
     dom_style = hist_stats.get("dominant_style", {})
+    avg_kick_map = hist_stats.get("avg_late_gain", {})
+    horse_runs_map = hist_stats.get("horse_runs", {})
+
     pace_buckets: dict[str, list[dict[str, Any]]] = {
         "領放": [],
         "跟前": [],
@@ -320,9 +733,15 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
         pace_type = "正常步速"
         pace_hint = "早段步速均勻，前置與後上馬機會相對平衡"
 
-    # Field averages for relative weight & best time
-    weights = [r.get("weight") or 125 for r in runners]
-    avg_weight = sum(weights) / len(weights)
+    # Field averages using TRUE effective weight carried (handicap weight minus apprentice claim)
+    eff_weights = [
+        r.get("effective_weight")
+        if r.get("effective_weight") is not None
+        else max(103, (r.get("weight") or 125) - (r.get("claim") or 0))
+        for r in runners
+    ]
+    avg_eff_weight = sum(eff_weights) / len(eff_weights)
+
     best_times = [r["best_time_sec"] for r in runners if r.get("best_time_sec")]
     fastest_time = min(best_times) if best_times else None
 
@@ -331,44 +750,74 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
     combos = hist_stats.get("combos", {})
 
     scored_runners: list[dict[str, Any]] = []
-    for r, style in zip(runners, runner_styles):
+    for r, style, eff_w in zip(runners, runner_styles, eff_weights):
         tags: list[dict[str, str]] = []
+        past_runs = (
+            horse_runs_map.get(r.get("brand_no", ""))
+            or horse_runs_map.get(r.get("horse_name", ""))
+            or []
+        )
+        late_kick = avg_kick_map.get(r.get("brand_no", ""), avg_kick_map.get(r.get("horse_name", ""), 0.0))
 
-        # Factor 1: Recent 6-run Form (26%)
-        form_s, f_tags = _score_recent_form(r.get("last6", []))
+        # Factor 1: Recent 6-run Form + Consistency
+        form_s, consistency_s, f_tags = _score_recent_form(r.get("last6", []), past_runs=past_runs)
         for ft in f_tags:
-            tags.append({"text": ft, "tone": "emerald" if "冠軍" in ft or "準繩" in ft else "sky"})
+            tags.append(
+                {
+                    "text": ft,
+                    "tone": "emerald" if ("冠軍" in ft or "準繩" in ft or "回勇" in ft) else "sky",
+                }
+            )
 
-        # Factor 2: Jockey Rating (18%)
+        # Factor 2: Horse Historical Market Strength + Class Drop / Rating Positioning
+        mkt_cls_s, mc_tags = _score_market_and_class(r, race, past_runs)
+        tags.extend(mc_tags)
+
+        # Factor 3: Jockey Rating (overall blended with venue HV/ST specialty when available)
         j_info = jockeys.get(r.get("jockey", ""))
         if j_info:
-            j_score = _clamp(28.0 + j_info["sm_win"] * 260.0 + j_info["sm_top3"] * 105.0, 20.0, 96.0)
+            v_j = (j_info.get("by_venue") or {}).get(venue_code)
+            sm_w = 0.55 * j_info["sm_win"] + 0.45 * v_j["sm_win"] if v_j else j_info["sm_win"]
+            sm_p3 = 0.55 * j_info["sm_top3"] + 0.45 * v_j["sm_top3"] if v_j else j_info["sm_top3"]
+            j_score = _clamp(28.0 + sm_w * 260.0 + sm_p3 * 105.0, 20.0, 96.0)
             if j_info["win_rate"] >= 0.14 and j_info["starts"] >= 15:
                 tags.append({"text": f"強配 {r['jockey']}", "tone": "gold"})
+            elif v_j and v_j["starts"] >= 8 and v_j["sm_win"] >= 0.14:
+                tags.append({"text": f"{race.get('venue', '')}專家 {r['jockey']}", "tone": "gold"})
         else:
             j_score = 48.0
 
-        # Factor 3: Trainer + Jockey/Trainer Combo (14%)
+        # Factor 4: Trainer + Venue/AWT Specialty + Smoothed Jockey/Trainer Combo
         t_info = trainers.get(r.get("trainer", ""))
         if t_info:
-            t_score = _clamp(28.0 + t_info["sm_win"] * 240.0 + t_info["sm_top3"] * 100.0, 20.0, 95.0)
+            v_t = (t_info.get("by_venue") or {}).get(venue_code)
+            t_sm_w = 0.55 * t_info["sm_win"] + 0.45 * v_t["sm_win"] if v_t else t_info["sm_win"]
+            t_sm_p3 = 0.55 * t_info["sm_top3"] + 0.45 * v_t["sm_top3"] if v_t else t_info["sm_top3"]
+            if surface == "全天候跑道" and t_info.get("awt_sm_top3"):
+                t_sm_p3 = 0.55 * t_sm_p3 + 0.45 * t_info["awt_sm_top3"]
+            t_score = _clamp(28.0 + t_sm_w * 240.0 + t_sm_p3 * 100.0, 20.0, 95.0)
         else:
             t_score = 48.0
+
         combo = combos.get(f"{r.get('jockey','')}|||{r.get('trainer','')}")
-        if combo and combo["top3_rate"] >= 0.42:
-            t_score = _clamp(t_score + 10.0, 20.0, 98.0)
-            tags.append({"text": "騎練合拍", "tone": "gold"})
+        if combo:
+            c_sm = combo.get("sm_top3", combo["top3_rate"])
+            if c_sm >= 0.36:
+                t_score = _clamp(t_score + (c_sm - 0.255) * 45.0, 20.0, 98.0)
+                if combo["top3_rate"] >= 0.42:
+                    tags.append({"text": "騎練合拍", "tone": "gold"})
 
-        # Factor 4: Venue x Distance Draw Bias (12%)
-        draw_s, draw_tag = _score_draw_bias(venue_code, surface, distance, r["draw"], n)
+        # Factor 5: Venue x Surface x Rail x Distance Draw Bias
+        draw_s, draw_tag = _score_draw_bias(venue_code, surface, track, distance, r["draw"], n)
         if draw_tag:
-            tags.append({"text": draw_tag, "tone": "emerald" if "有利" in draw_tag or "着數" in draw_tag else "rose"})
+            tags.append({"text": draw_tag, "tone": "emerald" if ("有利" in draw_tag or "着數" in draw_tag) else "rose"})
 
-        # Factor 5: Pace Fit (10%)
+        # Factor 6: Pace Fit + Closing Kick
         pace_s = 50.0
         if pace_type == "偏慢步速":
             if style == "領放":
-                pace_s = 78.0
+                # Lone leader from inside/mid draw gets extra tactical control
+                pace_s = 82.0 if (n_leaders == 1 and r["draw"] <= 6) else 77.0
                 tags.append({"text": "慢步速利放頭", "tone": "emerald"})
             elif style == "跟前":
                 pace_s = 66.0
@@ -376,59 +825,102 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
                 pace_s = 36.0
         elif pace_type == "偏快步速":
             if style == "後上":
-                pace_s = 76.0
+                pace_s = 76.0 + (5.0 if late_kick >= 0.18 else 0.0)
                 tags.append({"text": "快步速利後上", "tone": "sky"})
             elif style == "居中":
-                pace_s = 64.0
+                pace_s = 64.0 + (4.0 if late_kick >= 0.15 else 0.0)
             elif style == "領放":
-                pace_s = 36.0
+                pace_s = 34.0 if r["draw"] >= 8 else 38.0
+        else:
+            # Normal pace: slight edge to proven strong closers or well-drawn stalkers
+            if late_kick >= 0.20:
+                pace_s = 58.0
+                tags.append({"text": "末段強勁", "tone": "sky"})
+            elif style == "跟前" and r["draw"] <= 5:
+                pace_s = 56.0
 
-        # Factor 6: Rating Momentum & Weight Carried (10%)
-        rc = r.get("rating_change") or 0
-        w_diff = avg_weight - (r.get("weight") or 125)  # lighter weight = positive
+        # Factor 7: True Effective Weight Carried (handicap - claim vs field mean)
+        w_diff = avg_eff_weight - eff_w  # lighter carried weight = positive
         claim = r.get("claim") or 0
-        rw_score = _clamp(50.0 + w_diff * 1.4 + claim * 1.1 + (4.0 if rc >= 3 else (-2.0 if rc <= -3 else 0.0)), 22.0, 88.0)
+        rw_score = _clamp(50.0 + w_diff * 1.65, 22.0, 88.0)
         if claim >= 5:
-            tags.append({"text": f"減{claim}磅", "tone": "sky"})
+            tags.append({"text": f"減{claim}磅(實負{eff_w})", "tone": "sky"})
 
-        # Factor 7: Best Distance Time & Freshness (6%)
+        # Factor 8: Best Distance Time + Course/Distance Fit + Freshness + Age/Body Weight
         speed_s = 50.0
         if fastest_time and r.get("best_time_sec"):
             gap = r["best_time_sec"] - fastest_time
             speed_s = _clamp(80.0 - gap * 14.0, 25.0, 92.0)
             if gap <= 0.25:
                 tags.append({"text": "同程最快", "tone": "amber"})
+
+        # Course & Distance proven record in recent results (when venue/distance valid)
+        cd_runs = [
+            x
+            for x in past_runs
+            if x.get("venue_code") == venue_code
+            and x.get("surface") == surface
+            and x.get("distance") is not None
+            and abs(int(x["distance"]) - distance) <= 150
+        ]
+        if cd_runs:
+            cd_top3 = sum(1 for x in cd_runs if (x.get("place") or 99) <= 3)
+            if cd_top3 >= 1:
+                speed_s = _clamp(speed_s + min(12.0, cd_top3 * 6.0), 25.0, 96.0)
+                if cd_top3 >= 2 or (len(cd_runs) >= 1 and cd_runs[-1]["place"] == 1):
+                    tags.append({"text": "同場同程準", "tone": "emerald"})
+
         days = r.get("days_since_last")
         if days is not None:
             if 10 <= days <= 35:
-                speed_s = _clamp(speed_s + 4.0, 25.0, 95.0)
+                speed_s = _clamp(speed_s + 4.0, 20.0, 96.0)
+            elif days < 7:
+                speed_s = _clamp(speed_s - 4.0, 20.0, 96.0)
+                tags.append({"text": "匆匆再出", "tone": "slate"})
             elif days > 90:
-                speed_s = _clamp(speed_s - 7.0, 20.0, 95.0)
+                speed_s = _clamp(speed_s - 7.0, 20.0, 96.0)
                 tags.append({"text": "久休復出", "tone": "slate"})
 
-        # Factor 8: Gear Change (4%)
-        gear_s, gear_tag = _detect_gear_signal(r.get("gear", ""))
+        age = r.get("age")
+        if age is not None:
+            if 3 <= age <= 5:
+                speed_s = _clamp(speed_s + 2.0, 20.0, 96.0)
+            elif age >= 8:
+                speed_s = _clamp(speed_s - 4.0, 20.0, 96.0)
+
+        bw_chg = r.get("body_weight_change") or 0
+        if abs(bw_chg) >= 20:
+            speed_s = _clamp(speed_s - 4.0, 20.0, 96.0)
+            tags.append({"text": f"體重異動({bw_chg:+d})", "tone": "rose"})
+
+        # Factor 9: Gear Change
+        gear_s, gear_tag = _detect_gear_signal(r.get("gear", ""), r.get("last6", []))
         if gear_tag:
             tags.append({"text": gear_tag, "tone": "amber"})
 
         composite = (
-            0.26 * form_s
-            + 0.18 * j_score
-            + 0.14 * t_score
-            + 0.12 * draw_s
-            + 0.10 * pace_s
-            + 0.10 * rw_score
-            + 0.06 * speed_s
-            + 0.04 * gear_s
+            w_cfg["form"] * form_s
+            + w_cfg["market_class"] * mkt_cls_s
+            + w_cfg["jockey"] * j_score
+            + w_cfg["trainer"] * t_score
+            + w_cfg["draw"] * draw_s
+            + w_cfg["pace"] * pace_s
+            + w_cfg["weight"] * rw_score
+            + w_cfg["speed_cd"] * speed_s
+            + w_cfg["gear"] * gear_s
+            + w_cfg["consistency"] * consistency_s
         )
 
         scored_runners.append(
             {
                 **r,
+                "effective_weight": eff_w,
                 "style": style,
+                "late_kick": late_kick,
                 "score": round(composite, 1),
                 "factors": {
                     "form": round(form_s, 1),
+                    "market_class": round(mkt_cls_s, 1),
                     "jockey": round(j_score, 1),
                     "trainer": round(t_score, 1),
                     "draw": round(draw_s, 1),
@@ -436,6 +928,7 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
                     "weight": round(rw_score, 1),
                     "speed": round(speed_s, 1),
                     "gear": round(gear_s, 1),
+                    "consistency": round(consistency_s, 1),
                 },
                 "jockey_win_pct": round(j_info["win_rate"] * 100, 1) if j_info else None,
                 "trainer_win_pct": round(t_info["win_rate"] * 100, 1) if t_info else None,
@@ -444,15 +937,13 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
         )
 
     # Conditional Logit (Softmax) -> calibrated Win Probabilities
-    # Temperature beta=0.095 produces realistic HKJC Win prob spread (~2% to ~32%)
-    beta = 0.095
     max_s = max(x["score"] for x in scored_runners)
     exps = [math.exp(beta * (x["score"] - max_s)) for x in scored_runners]
     sum_exp = sum(exps)
     win_probs = [e / sum_exp for e in exps]
 
     place_spots = 3 if n >= 8 else 2
-    place_probs = _harville_place_probs(win_probs, place_spots=place_spots)
+    place_probs = _discounted_harville_place_probs(win_probs, place_spots=place_spots)
 
     for r_obj, wp, pp in zip(scored_runners, win_probs, place_probs):
         r_obj["win_prob"] = round(wp, 4)
@@ -465,12 +956,22 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
     for idx, r_obj in enumerate(ranked, start=1):
         r_obj["model_rank"] = idx
 
-    # Identify Banker, Dark Horse, and Top Quinella/PQ recommendations
+    # Compute Normalized Shannon Entropy to measure race competitiveness (重心分明 vs 混戰場次)
+    entropy = -sum(p * math.log(max(p, 1e-12)) for p in win_probs)
+    norm_entropy = entropy / math.log(max(2, n)) if n > 1 else 0.0
+    if norm_entropy <= 0.87 or (ranked[0]["win_prob"] >= 0.24 and (len(ranked) < 2 or ranked[0]["score"] - ranked[1]["score"] >= 4.5)):
+        competitiveness = "重心分明"
+    elif norm_entropy >= 0.955 or ranked[0]["win_prob"] < 0.15:
+        competitiveness = "混戰場次"
+    else:
+        competitiveness = "形勢均勻"
+
+    # Identify Banker, Dark Horse, and Top Quinella / Quinella Place recommendations
     banker = ranked[0] if ranked else None
     second = ranked[1] if len(ranked) > 1 else None
     margin = round(banker["score"] - second["score"], 1) if (banker and second) else 0.0
 
-    # Dark horse: best-looking horse ranked #3..#6 with pace/draw/gear upside
+    # Dark horse: best-looking horse ranked #3..#6 with pace/draw/gear/class upside
     dark_horse = None
     for cand in ranked[2:6]:
         if any(t["tone"] in ("amber", "gold", "emerald") for t in cand["tags"]):
@@ -479,13 +980,15 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
     if not dark_horse and len(ranked) >= 4:
         dark_horse = ranked[3]
 
-    quinellas = _harville_quinella_pairs(ranked, top_k=min(6, n))
+    quinellas, qp_pairs = _discounted_harville_exotics(ranked, top_k=min(6, n))
     pq_legs = [f"{r['horse_no']} {r['horse_name']}" for r in ranked[1:4]]
 
     return {
         **race,
         "field_size": n,
         "place_spots": place_spots,
+        "entropy": round(norm_entropy, 4),
+        "competitiveness": competitiveness,
         "pace": {
             "type": pace_type,
             "hint": pace_hint,
@@ -511,6 +1014,7 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
                 "tags": [t["text"] for t in dark_horse["tags"][:3]],
             } if dark_horse else None,
             "quinella_top": quinellas[:4],
+            "qp_top": qp_pairs[:4],
             "banker_legs_str": (
                 f"{banker['horse_no']} {banker['horse_name']} 膽拖 " + "、".join(pq_legs)
                 if (banker and pq_legs)
@@ -521,19 +1025,28 @@ def analyze_race(race: dict[str, Any], hist_stats: dict[str, Any]) -> dict[str, 
     }
 
 
-def analyze_full_meeting(meeting_data: dict[str, Any], recent_results: list[dict[str, Any]]) -> dict[str, Any]:
+def analyze_full_meeting(
+    meeting_data: dict[str, Any],
+    recent_results: list[dict[str, Any]],
+    weights: dict[str, float] | None = None,
+    beta: float = DEFAULT_BETA,
+) -> dict[str, Any]:
     """Analyze every race in the upcoming HKJC meeting and compile Day's Best Bets."""
     hist_stats = build_history_stats(recent_results)
-    analyzed_races = [analyze_race(r, hist_stats) for r in meeting_data.get("races", [])]
+    analyzed_races = [
+        analyze_race(r, hist_stats, weights=weights, beta=beta)
+        for r in meeting_data.get("races", [])
+    ]
     analyzed_races.sort(key=lambda x: x["race_no"])
 
-    # Rank Day's Best Bankers across all races by Banker Win% + Score Margin over #2
+    # Rank Day's Best Bankers across all races by Banker Win% + Score Margin over #2 - Entropy penalty
     best_bets = []
     for r in analyzed_races:
         bk = r.get("recommendations", {}).get("banker")
         if not bk:
             continue
-        confidence = round(bk["win_prob"] * 100.0 + bk["margin_over_2nd"] * 1.8, 1)
+        entropy_adj = (1.0 - float(r.get("entropy") or 0.92)) * 40.0
+        confidence = round(bk["win_prob"] * 100.0 + bk["margin_over_2nd"] * 1.8 + entropy_adj, 1)
         best_bets.append(
             {
                 "race_no": r["race_no"],
@@ -542,6 +1055,7 @@ def analyze_full_meeting(meeting_data: dict[str, Any], recent_results: list[dict
                 "distance": r["distance"],
                 "race_class": r["race_class"],
                 "pace_type": r["pace"]["type"],
+                "competitiveness": r.get("competitiveness", "形勢均勻"),
                 "confidence": confidence,
                 **bk,
                 "legs_str": r["recommendations"]["banker_legs_str"],
@@ -552,6 +1066,7 @@ def analyze_full_meeting(meeting_data: dict[str, Any], recent_results: list[dict
 
     return {
         "ok": True,
+        "model_version": "v2.0 (10-Factor + Discounted Harville)",
         "meeting": meeting_data.get("meeting", {}),
         "history_summary": {
             "total_starts": len(recent_results),
