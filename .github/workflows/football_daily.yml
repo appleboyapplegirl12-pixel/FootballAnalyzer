@@ -59,7 +59,7 @@ jobs:
 
       - name: Build HKJC Horse Racing Dashboard (/racing/)
         continue-on-error: true
-        run: python racing_analyzer/build_static_site.py --refresh --max-meetings 10 --output football_analyzer/dist/racing
+        run: python racing_analyzer/build_static_site.py --refresh --max-meetings 16 --output football_analyzer/dist/racing
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
