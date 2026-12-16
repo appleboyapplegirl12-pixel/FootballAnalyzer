@@ -1,10 +1,16 @@
-/* HKJC Racing Quant Mobile Dashboard Logic */
+/* HKJC Racing Quant v2 Mobile Dashboard Logic (10-Factor + Discounted Harville + OCR + Backtest) */
 
 let RACING_DATA = null;
 let CURRENT_RACE_NO = 1;
 let CURRENT_EXOTIC_POOL = "PQ"; // Q | PQ | TCE | F4 | QTT
-// User-entered live HKJC Win odds per race: { [raceNo]: { [horseNo]: odd } }
-const LIVE_ODDS_BY_RACE = {};
+const MODEL_BLEND_WEIGHT = 0.35; // 35% Model + 65% De-vigged HKJC Market (validated walk-forward)
+// Lo & Bacon-Shone Discounted Harville exponents (matching models.py)
+const GAMMA_2 = 0.84;
+const GAMMA_3 = 0.74;
+const GAMMA_4 = 0.68;
+
+// User-entered or OCR-scanned live HKJC Win odds per race: { [raceNo]: { [horseNo]: odd } }
+let LIVE_ODDS_BY_RACE = {};
 
 function esc(s) {
   return String(s ?? "")
@@ -34,6 +40,28 @@ function showToast(msg, duration = 3000) {
   el._timer = setTimeout(() => el.classList.remove("show"), duration);
 }
 
+function _oddsStorageKey() {
+  const dt = RACING_DATA?.meeting?.date || "latest";
+  return `hkjc_live_odds_${dt}`;
+}
+
+function loadSavedOdds() {
+  try {
+    const raw = localStorage.getItem(_oddsStorageKey());
+    LIVE_ODDS_BY_RACE = raw ? JSON.parse(raw) : {};
+  } catch {
+    LIVE_ODDS_BY_RACE = {};
+  }
+}
+
+function persistOdds() {
+  try {
+    localStorage.setItem(_oddsStorageKey(), JSON.stringify(LIVE_ODDS_BY_RACE));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
+
 function switchRaceTab(tab) {
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
@@ -48,6 +76,7 @@ async function loadRacingSnapshot() {
     const resp = await fetch(`data/racing_snapshot.json?t=${Date.now()}`, { cache: "no-store" });
     if (!resp.ok) throw new Error("無法載入賽馬分析快照 (data/racing_snapshot.json)");
     RACING_DATA = await resp.json();
+    loadSavedOdds();
     renderAll();
   } catch (e) {
     document.getElementById("race-status-pill").textContent = "載入失敗";
@@ -61,10 +90,18 @@ async function reloadRacingSnapshot() {
   showToast("✅ 已重新讀取最新賽馬排位與模型分析！");
 }
 
+function compBadgeHtml(label) {
+  if (!label) return "";
+  const cls =
+    label === "重心分明" ? "comp-clear" : label === "混戰場次" ? "comp-open" : "comp-even";
+  return `<span class="comp-badge ${cls}">${esc(label)}</span>`;
+}
+
 function renderAll() {
   if (!RACING_DATA || !RACING_DATA.races?.length) {
     document.getElementById("race-detail-container").innerHTML =
       `<div class="card empty-state">馬會暫未公佈下一次賽馬日排位表（通常於賽前 2 日公佈）。</div>`;
+    renderBacktest();
     return;
   }
 
@@ -75,6 +112,14 @@ function renderAll() {
   document.getElementById("kpi-meeting-sub").textContent = `${m.weekday || ""} · 官方排位表`;
   document.getElementById("kpi-races-n").textContent = `${m.total_races || RACING_DATA.races.length} 場`;
   document.getElementById("kpi-history-sub").textContent = `參考近 ${hs.meetings_analyzed || 0} 次賽日（${hs.total_starts || 0} 匹次）`;
+
+  const mCount = hs.meetings_analyzed || 0;
+  if (mCount) {
+    const jTitle = document.getElementById("jockey-board-title");
+    const tTitle = document.getElementById("trainer-board-title");
+    if (jTitle) jTitle.textContent = `🏇 騎師近 ${mCount} 次賽馬日戰績榜`;
+    if (tTitle) tTitle.textContent = `📋 練馬師近 ${mCount} 次賽馬日戰績榜`;
+  }
 
   const topB = RACING_DATA.best_bets?.[0];
   if (topB) {
@@ -96,6 +141,7 @@ function renderAll() {
   renderRaceDetail(CURRENT_RACE_NO);
   renderBestBets();
   renderLeaderboards();
+  renderBacktest();
 }
 
 function selectRace(rno) {
@@ -116,15 +162,18 @@ function updateLiveOdd(raceNo, horseNo, val) {
   } else {
     delete LIVE_ODDS_BY_RACE[raceNo][horseNo];
   }
+  persistOdds();
 }
 
 function recalcRaceLiveOdds(raceNo) {
+  persistOdds();
   renderRaceDetail(raceNo);
-  showToast(`✅ 已以 50/50 市場融合更新第 ${raceNo} 場臨場獨贏 EV%！`);
+  showToast(`✅ 已以 35/65 市場融合更新第 ${raceNo} 場臨場獨贏 EV% 與全彩池組合！`);
 }
 
 function clearRaceLiveOdds(raceNo) {
   LIVE_ODDS_BY_RACE[raceNo] = {};
+  persistOdds();
   renderRaceDetail(raceNo);
   showToast(`已清除第 ${raceNo} 場自訂賠率`);
 }
@@ -132,7 +181,7 @@ function clearRaceLiveOdds(raceNo) {
 function computeBlendedMarketForRace(race) {
   const oddsMap = LIVE_ODDS_BY_RACE[race.race_no] || {};
   const runners = race.runners || [];
-  // Compute overround if user entered >= 5 horses; otherwise use standard HKJC ~17.5% Win takeout (overround ~1.21)
+  // Compute overround if user entered >= 75% of field; otherwise use standard HKJC ~17.5% Win takeout (overround ~1.21)
   const entered = runners.filter((r) => oddsMap[r.horse_no] > 1.0);
   let overround = 1.21;
   if (entered.length >= Math.max(6, Math.floor(runners.length * 0.75))) {
@@ -145,10 +194,10 @@ function computeBlendedMarketForRace(race) {
     const odd = oddsMap[r.horse_no];
     if (!odd || odd <= 1.0) continue;
     const mktProb = Math.min(0.85, (1.0 / odd) / overround);
-    // 50% Model Win% + 50% De-vigged Market Win%
-    const blendedP = 0.50 * r.win_prob + 0.50 * mktProb;
+    // 35% Model Win% + 65% De-vigged Market Win%
+    const blendedP = MODEL_BLEND_WEIGHT * r.win_prob + (1.0 - MODEL_BLEND_WEIGHT) * mktProb;
     const ev = blendedP * odd - 1.0;
-    const kellyPct = ev > 0 ? Math.min(0.05, (ev / (odd - 1.0)) * 0.25) * 100.0 : 0;
+    const kellyPct = ev > 0 ? Math.min(0.04, (ev / Math.max(0.05, odd - 1.0)) * 0.25) * 100.0 : 0;
     out[r.horse_no] = {
       odd,
       mktProb,
@@ -166,7 +215,7 @@ function selectExoticPool(poolCode) {
   renderRaceDetail(CURRENT_RACE_NO);
 }
 
-/* ---------------- Harville Exotic Pools Engine (Q / PQ / TCE / F4 / QTT) ---------------- */
+/* ---------------- Discounted Harville Exotic Pools Engine (Q / PQ / TCE / F4 / QTT) ---------------- */
 function getEffectiveWinProbs(race, liveMap) {
   const runners = race.runners || [];
   const raw = runners.map((r) => {
@@ -180,25 +229,17 @@ function getEffectiveWinProbs(race, liveMap) {
   });
   const tot = raw.reduce((a, b) => a + b.p, 0) || 1.0;
   return raw
-    .map((x) => ({ ...x, p: x.p / tot }))
+    .map((x) => {
+      const p = Math.max(1e-6, x.p / tot);
+      return {
+        ...x,
+        p,
+        w2: Math.pow(p, GAMMA_2),
+        w3: Math.pow(p, GAMMA_3),
+        w4: Math.pow(p, GAMMA_4),
+      };
+    })
     .sort((a, b) => b.p - a.p);
-}
-
-function harvilleOrd2(p1, p2) {
-  return p1 * (p2 / Math.max(1e-9, 1 - p1));
-}
-
-function harvilleOrd3(p1, p2, p3) {
-  const d1 = Math.max(1e-9, 1 - p1);
-  const d2 = Math.max(1e-9, 1 - p1 - p2);
-  return p1 * (p2 / d1) * (p3 / d2);
-}
-
-function harvilleOrd4(p1, p2, p3, p4) {
-  const d1 = Math.max(1e-9, 1 - p1);
-  const d2 = Math.max(1e-9, 1 - p1 - p2);
-  const d3 = Math.max(1e-9, 1 - p1 - p2 - p3);
-  return p1 * (p2 / d1) * (p3 / d2) * (p4 / d3);
 }
 
 function permsOf(arr) {
@@ -215,6 +256,21 @@ function computeExoticPools(race, liveMap) {
   const eff = getEffectiveWinProbs(race, liveMap);
   const n = eff.length;
   const anyBlended = eff.some((x) => x.isBlended);
+  const sumW2 = eff.reduce((a, b) => a + b.w2, 0);
+  const sumW3 = eff.reduce((a, b) => a + b.w3, 0);
+  const sumW4 = eff.reduce((a, b) => a + b.w4, 0);
+
+  const dhOrd2 = (a, b) => a.p * (b.w2 / Math.max(1e-9, sumW2 - a.w2));
+  const dhOrd3 = (a, b, c) =>
+    a.p *
+    (b.w2 / Math.max(1e-9, sumW2 - a.w2)) *
+    (c.w3 / Math.max(1e-9, sumW3 - a.w3 - b.w3));
+  const dhOrd4 = (a, b, c, d) =>
+    a.p *
+    (b.w2 / Math.max(1e-9, sumW2 - a.w2)) *
+    (c.w3 / Math.max(1e-9, sumW3 - a.w3 - b.w3)) *
+    (d.w4 / Math.max(1e-9, sumW4 - a.w4 - b.w4 - c.w4));
+
   const top6 = eff.slice(0, Math.min(6, n));
   const top5 = eff.slice(0, Math.min(5, n));
 
@@ -223,7 +279,7 @@ function computeExoticPools(race, liveMap) {
   for (let i = 0; i < top6.length; i++) {
     for (let j = i + 1; j < top6.length; j++) {
       const a = top6[i], b = top6[j];
-      const prob = harvilleOrd2(a.p, b.p) + harvilleOrd2(b.p, a.p);
+      const prob = dhOrd2(a, b) + dhOrd2(b, a);
       qList.push({
         label: `#${a.horse_no} ${a.horse_name} ＋ #${b.horse_no} ${b.horse_name}`,
         nos: [a.horse_no, b.horse_no],
@@ -240,18 +296,18 @@ function computeExoticPools(race, liveMap) {
       const a = top6[i], b = top6[j];
       let prob = 0;
       if (n < 8) {
-        prob = harvilleOrd2(a.p, b.p) + harvilleOrd2(b.p, a.p);
+        prob = dhOrd2(a, b) + dhOrd2(b, a);
       } else {
         for (let k = 0; k < n; k++) {
           const c = eff[k];
           if (c.horse_no === a.horse_no || c.horse_no === b.horse_no) continue;
           prob +=
-            harvilleOrd3(a.p, b.p, c.p) +
-            harvilleOrd3(b.p, a.p, c.p) +
-            harvilleOrd3(a.p, c.p, b.p) +
-            harvilleOrd3(b.p, c.p, a.p) +
-            harvilleOrd3(c.p, a.p, b.p) +
-            harvilleOrd3(c.p, b.p, a.p);
+            dhOrd3(a, b, c) +
+            dhOrd3(b, a, c) +
+            dhOrd3(a, c, b) +
+            dhOrd3(b, c, a) +
+            dhOrd3(c, a, b) +
+            dhOrd3(c, b, a);
         }
       }
       pqList.push({
@@ -273,7 +329,7 @@ function computeExoticPools(race, liveMap) {
         const a = top5[i], b = top5[j], c = top5[k];
         tceList.push({
           label: `#${a.horse_no} ${a.horse_name} → #${b.horse_no} ${b.horse_name} → #${c.horse_no} ${c.horse_name}`,
-          prob: harvilleOrd3(a.p, b.p, c.p),
+          prob: dhOrd3(a, b, c),
         });
       }
     }
@@ -290,7 +346,7 @@ function computeExoticPools(race, liveMap) {
           const quad = [f4Cands[i], f4Cands[j], f4Cands[k], f4Cands[m]];
           let prob = 0;
           for (const perm of permsOf(quad)) {
-            prob += harvilleOrd4(perm[0].p, perm[1].p, perm[2].p, perm[3].p);
+            prob += dhOrd4(perm[0], perm[1], perm[2], perm[3]);
           }
           f4List.push({
             label: quad.map((x) => `#${x.horse_no} ${x.horse_name}`).join(" ＋ "),
@@ -315,7 +371,7 @@ function computeExoticPools(race, liveMap) {
           const a = qttCands[i], b = qttCands[j], c = qttCands[k], d = qttCands[m];
           qttList.push({
             label: `#${a.horse_no} ${a.horse_name} → #${b.horse_no} ${b.horse_name} → #${c.horse_no} ${c.horse_name} → #${d.horse_no} ${d.horse_name}`,
-            prob: harvilleOrd4(a.p, b.p, c.p, d.p),
+            prob: dhOrd4(a, b, c, d),
           });
         }
       }
@@ -325,17 +381,14 @@ function computeExoticPools(race, liveMap) {
 
   // Smart Ticket Suggestions (膽拖 / 複式) with exact combined hit probabilities
   const h = eff;
-  const sumOrd3 = (list3) => list3.reduce((acc, [a, b, c]) => acc + harvilleOrd3(a.p, b.p, c.p), 0);
-  const sumOrd4 = (list4) => list4.reduce((acc, [a, b, c, d]) => acc + harvilleOrd4(a.p, b.p, c.p, d.p), 0);
+  const sumOrd3 = (list3) => list3.reduce((acc, [a, b, c]) => acc + dhOrd3(a, b, c), 0);
+  const sumOrd4 = (list4) => list4.reduce((acc, [a, b, c, d]) => acc + dhOrd4(a, b, c, d), 0);
 
-  // Helper: Banker + 3 legs Q hit prob
-  const qBanker3 = n >= 4 ? [1, 2, 3].reduce((acc, idx) => acc + harvilleOrd2(h[0].p, h[idx].p) + harvilleOrd2(h[idx].p, h[0].p), 0) : 0;
-  // Helper: 4-horse boxed Q (6 bets)
+  const qBanker3 = n >= 4 ? [1, 2, 3].reduce((acc, idx) => acc + dhOrd2(h[0], h[idx]) + dhOrd2(h[idx], h[0]), 0) : 0;
   let qBox4 = 0;
   if (n >= 4) {
-    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) qBox4 += harvilleOrd2(h[i].p, h[j].p) + harvilleOrd2(h[j].p, h[i].p);
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) qBox4 += dhOrd2(h[i], h[j]) + dhOrd2(h[j], h[i]);
   }
-  // Helper: PQ Banker + 3 legs (probability Banker finishes top 3 AND >=1 of legs finishes top 3)
   let pqBanker3 = 0;
   if (n >= 4) {
     const legSet = new Set([h[1].horse_no, h[2].horse_no, h[3].horse_no]);
@@ -349,7 +402,7 @@ function computeExoticPools(race, liveMap) {
             if (k === i || k === j) continue;
             const trio = [eff[i].horse_no, eff[j].horse_no, eff[k].horse_no];
             if (trio.includes(h[0].horse_no) && trio.some((x) => legSet.has(x))) {
-              pqBanker3 += harvilleOrd3(eff[i].p, eff[j].p, eff[k].p);
+              pqBanker3 += dhOrd3(eff[i], eff[j], eff[k]);
             }
           }
         }
@@ -357,7 +410,6 @@ function computeExoticPools(race, liveMap) {
     }
   }
 
-  // Helper: TCE 1st-place Banker + 4 legs (12 bets) & 4-horse box (24 bets)
   let tceBanker4 = 0, tceBox4 = 0;
   if (n >= 5) {
     const legs = [h[1], h[2], h[3], h[4]];
@@ -369,7 +421,6 @@ function computeExoticPools(race, liveMap) {
     tceBox4 = sumOrd3(permsOf([h[0], h[1], h[2], h[3]]).map((p) => p.slice(0, 3)));
   }
 
-  // Helper: F4 1 Banker + 4 legs (4 bets) & 5-horse box (5 bets)
   let f4Banker4 = 0, f4Box5 = 0;
   if (n >= 5) {
     const legs = [h[1], h[2], h[3], h[4]];
@@ -384,7 +435,6 @@ function computeExoticPools(race, liveMap) {
     }
   }
 
-  // Helper: QTT 1st-place Banker + 4 legs (24 bets) & 4-horse box (24 bets)
   let qttBanker4 = 0, qttBox4 = 0;
   if (n >= 5) {
     const legs = [h[1], h[2], h[3], h[4]];
@@ -471,7 +521,7 @@ function renderExoticSection(race, liveMap) {
     <div class="card">
       <div class="card-title" style="flex-wrap:wrap;">
         <span>🎯 進階彩池組合引擎（連贏 / 位置Q / 三重彩 / 四連環 / 四重彩）</span>
-        <span class="tag ${ex.anyBlended ? "tag-emerald" : "tag-slate"}">${ex.anyBlended ? "已連動臨場 50/50 融合賠率" : "純排位模型推算（入臨場獨贏可自動重算）"}</span>
+        <span class="tag ${ex.anyBlended ? "tag-emerald" : "tag-slate"}">${ex.anyBlended ? "已連動臨場 35/65 融合賠率" : "Discounted Harville 模型推算（入臨場獨贏自動重算）"}</span>
       </div>
       <div class="exotic-tabs">${tabBtns}</div>
       <div class="text-muted" style="font-size:12px; margin-bottom:10px;">
@@ -481,7 +531,7 @@ function renderExoticSection(race, liveMap) {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>#</th><th>Top 5 精選單式組合</th><th>Harville 命中率</th><th>理論公平派彩（每 $10）</th></tr>
+            <tr><th>#</th><th>Top 5 精選單式組合</th><th>Discounted Harville 命中率</th><th>理論公平派彩（每 $10）</th></tr>
           </thead>
           <tbody>${trs || `<tr><td colspan="4" class="empty-state">參賽馬匹數不足</td></tr>`}</tbody>
         </table>
@@ -500,6 +550,7 @@ function renderRaceDetail(raceNo) {
   const bk = rec.banker;
   const dk = rec.dark_horse;
   const qs = rec.quinella_top || [];
+  const qps = rec.qp_top || [];
   const liveMap = computeBlendedMarketForRace(race);
   const oddsInputMap = LIVE_ODDS_BY_RACE[race.race_no] || {};
 
@@ -511,7 +562,7 @@ function renderRaceDetail(raceNo) {
   const liveBanner = liveValueHorses.length
     ? `<div class="value-banner" style="margin-bottom:14px;">
          <div>
-           <b class="text-pos">💎 臨場 50/50 融合值博馬：</b>
+           <b class="text-pos">💎 臨場 35/65 融合值博馬：</b>
            ${liveValueHorses
              .slice(0, 3)
              .map(([hno, v]) => {
@@ -552,6 +603,12 @@ function renderRaceDetail(raceNo) {
         .map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`)
         .join(" ");
 
+      const effW = r.effective_weight ?? r.weight;
+      const weightCell =
+        r.claim && r.claim > 0
+          ? `<b>${effW}</b><div class="text-muted" style="font-size:10px;">原${r.weight}</div>`
+          : `${r.weight}`;
+
       const evCell = lv
         ? `<span class="${lv.ev > 0 ? "text-pos" : "text-neg"}">${signedPct(lv.ev, 1)}</span>
            <div class="text-muted" style="font-size:10px;">融合 ${pct(lv.blendedP)}</div>`
@@ -568,7 +625,7 @@ function renderRaceDetail(raceNo) {
           <td class="${drawTone}"><b>${r.draw}</b></td>
           <td>${esc(r.jockey_raw || r.jockey)}</td>
           <td>${esc(r.trainer)}</td>
-          <td>${r.weight}</td>
+          <td>${weightCell}</td>
           <td class="text-muted" style="font-size:12px;">${esc(r.last6_raw || "-")}</td>
           <td><span class="tag tag-slate">${esc(r.style)}</span></td>
           <td class="text-gold"><b>${r.score.toFixed(1)}</b></td>
@@ -587,7 +644,7 @@ function renderRaceDetail(raceNo) {
   document.getElementById("race-detail-container").innerHTML = `
     <div class="card">
       <div class="card-title" style="flex-wrap:wrap;">
-        <span>第 ${race.race_no} 場 － ${esc(race.race_name)}（${esc(race.post_time)} HKT）</span>
+        <span>第 ${race.race_no} 場 － ${esc(race.race_name)}（${esc(race.post_time)} HKT）${compBadgeHtml(race.competitiveness)}</span>
         <div>
           <span class="league-badge">${esc(race.venue)} · ${esc(race.surface)} ${esc(race.track)}</span>
           <span class="league-badge" style="margin-left:4px;">${race.distance}米 · ${esc(race.race_class)} (${esc(race.rating_band)})</span>
@@ -619,13 +676,20 @@ function renderRaceDetail(raceNo) {
           <div class="kpi-label">🎯 建議位置 Q / 連贏配搭</div>
           <div style="font-size:14px; font-weight:700; margin:5px 0;">${esc(rec.banker_legs_str || "-")}</div>
           <div class="text-muted" style="font-size:11px;">
-            最強連贏 Top 2：${qs.slice(0, 2).map((q) => `${esc(q.pair)} (${pct(q.prob, 1)})`).join(" ｜ ")}
+            最強連贏：${qs.slice(0, 2).map((q) => `${esc(q.pair)} (${pct(q.prob, 1)})`).join(" ｜ ")}
           </div>
+          ${
+            qps.length
+              ? `<div class="text-muted" style="font-size:11px; margin-top:3px;">
+                   最強位置Q：${qps.slice(0, 2).map((q) => `${esc(q.pair)} (${pct(q.prob, 1)})`).join(" ｜ ")}
+                 </div>`
+              : ""
+          }
         </div>
       </div>
 
       <div class="card-title" style="margin-top:6px;">
-        <span>📊 全場排位評分與臨場賠率 EV 模擬（輸入馬會獨贏賠率即做 50/50 市場融合）</span>
+        <span>📊 全場排位評分與臨場賠率 EV 模擬（自動記憶賠率，35% 模型 + 65% 市場融合）</span>
         <div style="display:flex; gap:6px;">
           <button type="button" class="btn btn-primary btn-sm" onclick="recalcRaceLiveOdds(${race.race_no})">⚡ 計算臨場 EV</button>
           <button type="button" class="btn btn-sm" onclick="clearRaceLiveOdds(${race.race_no})">清除賠率</button>
@@ -636,8 +700,8 @@ function renderRaceDetail(raceNo) {
           <thead>
             <tr>
               <th>序</th><th>馬號</th><th>馬名與亮點標籤</th><th>檔</th><th>騎師</th><th>練馬師</th>
-              <th>負磅</th><th>6次近績</th><th>跑法</th><th>評分</th><th>獨贏%</th><th>位置%</th>
-              <th>馬會獨贏</th><th>50/50 EV</th>
+              <th>實負磅</th><th>6次近績</th><th>跑法</th><th>評分</th><th>獨贏%</th><th>位置%</th>
+              <th>馬會獨贏</th><th>35/65 EV</th>
             </tr>
           </thead>
           <tbody>${runnerRows}</tbody>
@@ -669,6 +733,7 @@ function renderBestBets() {
           <div>
             <span class="league-badge">第 ${b.race_no} 場 · ${esc(b.race_name)}</span>
             <span style="margin-left:6px;">${esc(b.post_time)} HKT</span>
+            ${compBadgeHtml(b.competitiveness)}
           </div>
           <span class="grade-badge ${idx === 0 ? "grade-S" : (idx < 3 ? "grade-A" : "grade-B")}">信心 #${idx + 1}</span>
         </div>
@@ -709,6 +774,110 @@ function renderLeaderboards() {
 
   document.getElementById("jockey-tbody").innerHTML = renderRows(RACING_DATA.jockey_board);
   document.getElementById("trainer-tbody").innerHTML = renderRows(RACING_DATA.trainer_board);
+}
+
+function renderBacktest() {
+  const box = document.getElementById("backtest-container");
+  if (!box) return;
+  const bt = RACING_DATA?.backtest;
+  if (!bt || !bt.ok) {
+    box.innerHTML = `<div class="card empty-state">${esc(bt?.error || "尚未生成 Walk-Forward 回測數據。")}</div>`;
+    return;
+  }
+
+  const cfg = bt.config || {};
+  const s = bt.summary || {};
+  const cal = bt.calibration || {};
+  const vb = bt.value_betting || {};
+
+  const bucketRows = (cal.buckets || [])
+    .map(
+      (b) => `<tr>
+        <td><b>${esc(b.bucket)}</b></td>
+        <td>${b.starts}</td>
+        <td>${b.pred_win_pct.toFixed(1)}%</td>
+        <td class="text-pos"><b>${b.actual_win_pct.toFixed(1)}%</b></td>
+      </tr>`
+    )
+    .join("");
+
+  const betRows = (vb.recent_bets || [])
+    .slice()
+    .reverse()
+    .map(
+      (b) => `<tr>
+        <td>${esc(b.date)} R${b.race_no}</td>
+        <td><b>${esc(b.horse_name)}</b></td>
+        <td>${b.odd.toFixed(1)}</td>
+        <td>${pct(b.blended_prob)}</td>
+        <td class="text-pos">${signedPct(b.ev, 1)}</td>
+        <td>第 ${b.place} 名</td>
+        <td class="${b.profit > 0 ? "text-pos" : "text-neg"}"><b>${b.profit > 0 ? "+" : ""}${b.profit.toFixed(2)}u</b></td>
+      </tr>`
+    )
+    .join("") || `<tr><td colspan="7" class="empty-state">區間內暫無觸發模擬注單</td></tr>`;
+
+  box.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">嚴格樣本外場次</div>
+        <div class="kpi-value">${s.races_evaluated} 場</div>
+        <div class="kpi-sub">暖身 ${cfg.warmup_meetings} 賽日 · 驗證 ${cfg.eval_meetings} 賽日</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">重心膽上名率 / 獨贏率</div>
+        <div class="kpi-value text-gold">${pct(s.top1_place_rate)} / ${pct(s.top1_win_rate)}</div>
+        <div class="kpi-sub">前三心水含頭馬 ${pct(s.top3_winner_rate)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">膽拖 3 腳命中率</div>
+        <div class="kpi-value text-pos">Q ${pct(s.banker_3legs_q_rate)} · 位置Q ${pct(s.banker_3legs_qp_rate)}</div>
+        <div class="kpi-sub">純排位模型（未看賠率前）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">35/65 融合模擬平注 ROI</div>
+        <div class="kpi-value ${vb.flat_roi_pct >= 0 ? "text-pos" : "text-neg"}">${vb.flat_roi_pct >= 0 ? "+" : ""}${vb.flat_roi_pct.toFixed(1)}%</div>
+        <div class="kpi-sub">${vb.total_bets} 注中 ${vb.wins} 場 · 1/4 凱利最大回撤 ${vb.kelly_max_drawdown_pct.toFixed(1)}%</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">📏 機率校準評分（Log-Loss / Brier 越低越準）</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>機率來源</th><th>Winner Log-Loss</th><th>Runner Brier Score</th><th>說明</th></tr></thead>
+            <tbody>
+              <tr><td>均勻基準 (1/N)</td><td>${cal.uniform_logloss?.toFixed(4)}</td><td>${cal.uniform_brier?.toFixed(5)}</td><td class="text-muted">隨機基準</td></tr>
+              <tr><td><b>純模型 (未看賠率)</b></td><td><b>${cal.model_logloss?.toFixed(4)}</b></td><td><b>${cal.model_brier?.toFixed(5)}</b></td><td class="text-muted">10 維排位因子</td></tr>
+              <tr><td>馬會去水市場賠率</td><td>${cal.market_logloss?.toFixed(4)}</td><td>${cal.market_brier?.toFixed(5)}</td><td class="text-muted">官方終盤獨贏</td></tr>
+              <tr style="background:rgba(16,185,129,0.08);"><td><b class="text-pos">35% 模型 + 65% 市場</b></td><td class="text-pos"><b>${cal.blended_logloss?.toFixed(4)}</b></td><td class="text-pos"><b>${cal.blended_brier?.toFixed(5)}</b></td><td class="text-pos">市場融合優勢</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🎯 純模型勝率分箱校準表</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>預測勝率區間</th><th>馬匹次數</th><th>平均預測勝率</th><th>實際勝出率</th></tr></thead>
+            <tbody>${bucketRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🧾 最近模擬價值注單紀錄（EV ≥ ${(cfg.min_ev * 100).toFixed(0)}%，賠率 ${cfg.odds_range?.[0]}–${cfg.odds_range?.[1]} 倍）</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>賽次</th><th>馬名</th><th>獨贏賠率</th><th>融合勝率</th><th>EV%</th><th>結果</th><th>平注盈虧</th></tr></thead>
+          <tbody>${betRows}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
 /* ---------------- HKJC Racing Screenshot OCR (Shares OpenRouter Key with Football) ---------------- */
@@ -926,11 +1095,12 @@ async function handleRaceScreenshot(ev) {
       }
     }
 
+    persistOdds();
     renderRaceDetail(targetRaceNo);
     if (bar) {
       bar.style.background = "var(--emerald-bg)";
       bar.style.color = "var(--emerald)";
-      bar.textContent = `✅ 辨識成功（${model.split("/")[1] || model}）：第 ${targetRaceNo} 場已自動填入 ${count} 匹馬獨贏賠率，並完成 50/50 市場融合 EV% 計算！`;
+      bar.textContent = `✅ 辨識成功（${model.split("/")[1] || model}）：第 ${targetRaceNo} 場已自動填入 ${count} 匹馬獨贏賠率，並完成 35/65 市場融合 EV% 與全彩池重算！`;
     }
     showToast(`✅ 第 ${targetRaceNo} 場已自動填入 ${count} 匹馬獨贏賠率！`);
   } catch (e) {
