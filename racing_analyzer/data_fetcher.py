@@ -346,6 +346,18 @@ def _parse_racecard_runners(soup: Any) -> list[dict[str, Any]]:
     return runners
 
 
+def _detect_current_race_no(soup: Any) -> int:
+    """Detect which RaceNo is actually displayed on the default RaceCard.aspx page."""
+    for el in soup.select(".f_fs13, .margin_top10"):
+        txt = _clean(el.get_text(" ", strip=True))
+        m = re.search(r"第\s*(\d{1,2})\s*場\s*[-－]", txt)
+        if m:
+            return int(m.group(1))
+    full_txt = _clean(soup.get_text(" ", strip=True))
+    m_all = re.search(r"第\s*(\d{1,2})\s*場\s*[-－]", full_txt)
+    return int(m_all.group(1)) if m_all else 1
+
+
 def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
     """Fetch ALL races of the next upcoming HKJC race meeting."""
     _require_scraping_deps()
@@ -356,8 +368,11 @@ def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
         return {"ok": False, "error": f"無法連線馬會排位表 (HTTP {resp.status_code})", "races": []}
 
     soup1 = _make_soup(resp.text)
+    # During/after a race meeting, RaceCard.aspx defaults to the current/last race (e.g. R9), NOT R1!
+    initial_rno = _detect_current_race_no(soup1)
+
     # Discover all race URLs (RaceNo=1..N)
-    race_urls: dict[int, str] = {1: RACECARD_URL}
+    race_urls: dict[int, str] = {}
     racedate_param = ""
     racecourse_param = ""
     for a in soup1.find_all("a", href=True):
@@ -369,15 +384,24 @@ def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
             rno = int(m.group(3))
             race_urls[rno] = f"{RACECARD_URL}?racedate={racedate_param}&Racecourse={racecourse_param}&RaceNo={rno}"
 
-    races: list[dict[str, Any]] = []
-    # Parse Race 1 immediately
-    r1_meta = _parse_race_header(soup1, 1)
-    r1_runners = _parse_racecard_runners(soup1)
-    if r1_runners:
-        races.append({**r1_meta, "runners": r1_runners})
+    # Ensure every race 1..max_rno has an explicit URL (including Race 1 if initial_rno > 1)
+    if racedate_param and racecourse_param:
+        max_rno = max([initial_rno, *race_urls.keys()])
+        for k in range(1, max_rno + 1):
+            race_urls.setdefault(
+                k,
+                f"{RACECARD_URL}?racedate={racedate_param}&Racecourse={racecourse_param}&RaceNo={k}",
+            )
 
-    # Fetch Race 2..N in parallel (polite 4 workers)
-    other_rnos = sorted(k for k in race_urls.keys() if k > 1)
+    races: list[dict[str, Any]] = []
+    # Parse the initially loaded race under its TRUE race_no
+    init_meta = _parse_race_header(soup1, initial_rno)
+    init_runners = _parse_racecard_runners(soup1)
+    if init_runners:
+        races.append({**init_meta, "runners": init_runners})
+
+    # Fetch all remaining races in parallel (polite 4 workers)
+    other_rnos = sorted(k for k in race_urls.keys() if k != initial_rno)
 
     def _fetch_one(rno: int) -> dict[str, Any] | None:
         try:
@@ -403,11 +427,12 @@ def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
                     races.append(res)
 
     races.sort(key=lambda x: x["race_no"])
+    ref_race = next((r for r in races if r.get("date")), races[0] if races else None)
     meeting_info = {
-        "date": races[0]["date"] if races else racedate_param.replace("/", "-"),
-        "weekday": races[0]["weekday"] if races else "",
-        "venue": races[0]["venue"] if races else ("跑馬地" if racecourse_param == "HV" else "沙田"),
-        "venue_code": races[0]["venue_code"] if races else racecourse_param,
+        "date": ref_race["date"] if ref_race else racedate_param.replace("/", "-"),
+        "weekday": ref_race["weekday"] if ref_race else "",
+        "venue": ref_race["venue"] if ref_race else ("跑馬地" if racecourse_param == "HV" else "沙田"),
+        "venue_code": ref_race["venue_code"] if ref_race else racecourse_param,
         "total_races": len(races),
         "updated_at": datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT"),
     }
