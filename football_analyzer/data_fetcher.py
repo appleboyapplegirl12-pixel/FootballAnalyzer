@@ -856,14 +856,18 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
             resolve_hkjc_team_name,
         )
 
-        hkjc_client = HKJCFootballClient(max_pages=3, request_delay_sec=0.6)
+        hkjc_client = HKJCFootballClient(page_size=25, max_pages=4, request_delay_sec=0.45)
         hkjc_res = hkjc_client.fetch_matches()
         if hkjc_res.get("matches"):
+            # Build fixture team pool per league (including lower-tier cup teams from ESPN)
+            fx_teams_by_lg: dict[str, set[str]] = {}
+            for flg, fh, fa in merged.keys():
+                fx_teams_by_lg.setdefault(flg, set()).update([fh, fa])
             for pm in hkjc_res["matches"]:
                 lg = pm.get("league")
                 if not lg or lg not in LEAGUES:
                     continue
-                known = known_teams_by_league.get(lg, set())
+                known = known_teams_by_league.get(lg, set()) | fx_teams_by_lg.get(lg, set())
                 home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known)
                 away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known)
                 key = (lg, home, away)

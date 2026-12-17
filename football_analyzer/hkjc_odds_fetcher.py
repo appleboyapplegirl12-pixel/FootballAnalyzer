@@ -11,6 +11,7 @@ import random
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -53,80 +54,40 @@ HKJC_HEADERS = {
     ),
 }
 
-# Keep each GraphQL batch small (<= 2-3 markets) to avoid HKJC DOWNSTREAM_SERVICE_ERROR size caps
+# Exact paired pool batches whitelisted by bet.hkjc.com frontend (`qi()` in main bundle)
 DEFAULT_POOL_BATCHES: tuple[tuple[str, ...], ...] = (
-    ("HAD",),
-    ("HIL", "HDC"),
-    ("CHL",),
+    ("HAD", "EHA"),
+    ("HIL", "EHL"),
+    ("HDC", "EDC"),
+    ("CHL", "ECH"),
 )
 
-# Default GraphQL query matching HKJC frontend `matches` + `foPools` structure.
-# Can be overridden at runtime via `HKJC_GRAPHQL_QUERY_FILE` if HKJC updates its frontend persisted query.
-DEFAULT_MATCH_LIST_QUERY = """
-query matchList(
-  $startDate: String
-  $endDate: String
-  $matchIds: [String]
-  $tournIds: [String]
-  $fbOddsTypes: [OddsType]!
-  $fbOddsTypesM: [OddsType]!
-  $featuredMatchesOnly: Boolean
-  $frontEndId: String
-  $startIndex: Int
-  $endIndex: Int
-) {
-  matches(
-    startDate: $startDate
-    endDate: $endDate
-    matchIds: $matchIds
-    tournIds: $tournIds
-    fbOddsTypes: $fbOddsTypes
-    featuredMatchesOnly: $featuredMatchesOnly
-    frontEndId: $frontEndId
-    startIndex: $startIndex
-    endIndex: $endIndex
-  ) {
-    id
-    frontEndId
-    matchDate
-    kickOffTime
-    status
-    tournament {
-      id
-      code
-      name_en
-      name_ch
-    }
-    homeTeam {
-      id
-      name_en
-      name_ch
-    }
-    awayTeam {
-      id
-      name_en
-      name_ch
-    }
-    foPools(oddsTypes: $fbOddsTypesM) {
-      id
-      status
-      oddsType
-      lines {
-        lineId
-        status
-        condition
-        main
-        combinations {
-          combId
-          str
-          status
-          currentOdds
-        }
-      }
-    }
-  }
-}
-""".strip()
+# Exact live-verified HKJC frontend `matchList` GraphQL query (`[FBOddsType]!`, verified against info.cld.hkjc.com).
+# Can be overridden at runtime via `HKJC_GRAPHQL_QUERY_FILE` if HKJC ever rotates its whitelisted query.
+DEFAULT_MATCH_LIST_QUERY = (
+    "query matchList($startIndex: Int, $endIndex: Int,$startDate: String, $endDate: String, "
+    "$matchIds: [String], $tournIds: [String], $fbOddsTypes: [FBOddsType]!, $fbOddsTypesM: [FBOddsType]!, "
+    "$inplayOnly: Boolean, $featuredMatchesOnly: Boolean, $frontEndIds: [String], "
+    "$earlySettlementOnly: Boolean, $showAllMatch: Boolean) { "
+    "matches(startIndex: $startIndex,endIndex: $endIndex, startDate: $startDate, endDate: $endDate, "
+    "matchIds: $matchIds, tournIds: $tournIds, fbOddsTypes: $fbOddsTypesM, inplayOnly: $inplayOnly, "
+    "featuredMatchesOnly: $featuredMatchesOnly, frontEndIds: $frontEndIds, "
+    "earlySettlementOnly: $earlySettlementOnly, showAllMatch: $showAllMatch) { "
+    "id frontEndId matchDate kickOffTime status updateAt sequence esIndicatorEnabled "
+    "homeTeam { id name_en name_ch } awayTeam { id name_en name_ch } "
+    "tournament { id frontEndId nameProfileId isInteractiveServiceAvailable code name_en name_ch } "
+    "isInteractiveServiceAvailable inplayDelay venue { code name_en name_ch } "
+    "tvChannels { code name_en name_ch } liveEvents { id code } "
+    "featureStartTime featureMatchSequence "
+    "poolInfo { normalPools inplayPools sellingPools ntsInfo entInfo definedPools "
+    "ngsInfo { str name_en name_ch instNo } agsInfo { str name_en name_ch } } "
+    "runningResult { homeScore awayScore corner homeCorner awayCorner } "
+    "runningResultExtra { homeScore awayScore corner homeCorner awayCorner } "
+    "adminOperation { remark { typ } } "
+    "foPools(fbOddsTypes: $fbOddsTypes) { id status oddsType instNo inplay name_ch name_en updateAt "
+    "expectedSuspendDateTime lines { lineId status condition main combinations { "
+    "combId str status offerEarlySettlement currentOdds selections { selId str name_ch name_en } } } } } }"
+)
 
 # HKJC tournament code / Chinese / English name -> FootballAnalyzer canonical league code
 HKJC_TOURNAMENT_MAP: dict[str, str] = {
@@ -261,15 +222,25 @@ def resolve_hkjc_league(tournament: dict[str, Any] | None) -> str | None:
         str(tournament.get("name_en") or "").strip().upper(),
         str(tournament.get("shortName_en") or "").strip().upper(),
     ]
+    # 1. Exact match first (highest precision)
     for cand in candidates:
-        if not cand:
-            continue
-        if cand in HKJC_TOURNAMENT_MAP:
+        if cand and cand in HKJC_TOURNAMENT_MAP:
             return HKJC_TOURNAMENT_MAP[cand]
+    # 2. Specific tournament phrase contained inside candidate (avoid generic 'CUP' matching 'FA CUP')
+    for cand in candidates:
+        if not cand or cand in ("CUP", "盃賽", "LEAGUE"):
+            continue
         for k, v in HKJC_TOURNAMENT_MAP.items():
-            if k in cand or cand in k:
+            if len(k) >= 4 and k in cand:
                 return v
     return None
+
+
+def _fold_text(s: str) -> str:
+    """Lowercase and strip accents/punctuation for robust cross-source team matching (e.g. Cádiz == Cadiz)."""
+    norm = unicodedata.normalize("NFKD", str(s or ""))
+    ascii_s = "".join(ch for ch in norm if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", ascii_s.lower()).strip()
 
 
 def resolve_hkjc_team_name(
@@ -281,6 +252,7 @@ def resolve_hkjc_team_name(
         return ""
     name_ch = str(team_obj.get("name_ch") or "").strip()
     name_en = str(team_obj.get("name_en") or "").strip()
+    folded_known = {_fold_text(kt): kt for kt in (known_teams or set())}
 
     # 1. Exact HKJC Chinese match via TEAM_ZH inverse map
     if name_ch:
@@ -288,31 +260,36 @@ def resolve_hkjc_team_name(
         if ch_hit:
             if not known_teams or ch_hit in known_teams:
                 return ch_hit
-            # If alias canonical exists in known_teams
+            if _fold_text(ch_hit) in folded_known:
+                return folded_known[_fold_text(ch_hit)]
             alias_hit = TEAM_NAME_ALIASES.get(ch_hit.lower())
-            if alias_hit and alias_hit in known_teams:
-                return alias_hit
+            if alias_hit and (alias_hit in known_teams or _fold_text(alias_hit) in folded_known):
+                return folded_known.get(_fold_text(alias_hit), alias_hit)
 
-    # 2. Exact English alias lookup
+    # 2. Exact & accent-folded English alias lookup
     if name_en:
-        low = re.sub(r"\s+", " ", name_en.lower()).strip()
+        low = _fold_text(name_en)
         if low in TEAM_NAME_ALIASES:
             mapped = TEAM_NAME_ALIASES[low]
             if not known_teams or mapped in known_teams:
                 return mapped
+            if _fold_text(mapped) in folded_known:
+                return folded_known[_fold_text(mapped)]
         if known_teams:
-            for kt in known_teams:
-                if kt.lower() == low:
-                    return kt
+            if low in folded_known:
+                return folded_known[low]
             stripped = re.sub(r"\b(fc|afc|cf|sc|ac|as|ss|ssc|ud|cd|rcd|vfb|vfl|tsg|sv)\b", "", low)
             stripped = re.sub(r"\s+", " ", stripped).strip()
-            if stripped in TEAM_NAME_ALIASES and TEAM_NAME_ALIASES[stripped] in known_teams:
-                return TEAM_NAME_ALIASES[stripped]
-            # Fuzzy fallback against known teams
-            lower_map = {kt.lower(): kt for kt in known_teams}
-            hits = difflib.get_close_matches(stripped or low, list(lower_map.keys()), n=1, cutoff=0.78)
+            if stripped in folded_known:
+                return folded_known[stripped]
+            if stripped in TEAM_NAME_ALIASES:
+                mapped2 = TEAM_NAME_ALIASES[stripped]
+                if mapped2 in known_teams or _fold_text(mapped2) in folded_known:
+                    return folded_known.get(_fold_text(mapped2), mapped2)
+            # Fuzzy fallback against accent-folded known teams
+            hits = difflib.get_close_matches(stripped or low, list(folded_known.keys()), n=1, cutoff=0.72)
             if hits:
-                return lower_map[hits[0]]
+                return folded_known[hits[0]]
 
     return name_en or name_ch
 
@@ -585,18 +562,25 @@ class HKJCFootballClient:
                 start_idx = page * self.page_size + 1
                 end_idx = (page + 1) * self.page_size
                 payload = {
-                    "operationName": "matchList",
                     "variables": {
-                        "startDate": start_date,
-                        "endDate": end_date,
-                        "matchIds": None,
-                        "tournIds": tourn_ids,
                         "fbOddsTypes": odds_types,
                         "fbOddsTypesM": odds_types,
+                        "inplayOnly": False,
                         "featuredMatchesOnly": False,
-                        "frontEndId": None,
+                        "startDate": start_date,
+                        "endDate": end_date,
+                        "tournIds": tourn_ids,
+                        "matchIds": None,
+                        "tournId": None,
+                        "tournProfileId": None,
+                        "subType": None,
                         "startIndex": start_idx,
                         "endIndex": end_idx,
+                        "frontEndIds": None,
+                        "earlySettlementOnly": False,
+                        "showAllMatch": False,
+                        "tday": None,
+                        "tIdList": None,
                     },
                     "query": self.query,
                 }
