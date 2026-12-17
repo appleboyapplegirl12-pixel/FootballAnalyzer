@@ -38,6 +38,8 @@ class TestHKJCOddsParsingAndDevig(unittest.TestCase):
         self.assertEqual(resolve_hkjc_league({"code": "EPL", "name_ch": "英超"}), "E0")
         self.assertEqual(resolve_hkjc_league({"code": "FAC", "name_ch": "英足總盃"}), "FA")
         self.assertEqual(resolve_hkjc_league({"code": "UCL", "name_ch": "歐聯"}), "UCL")
+        # Generic cup codes must NOT false-match FA Cup
+        self.assertIsNone(resolve_hkjc_league({"code": "CUP", "name_ch": "盃賽"}))
 
         known = {"Arsenal", "Man City", "Dortmund", "Ein Frankfurt"}
         self.assertEqual(resolve_hkjc_team_name({"name_ch": "阿仙奴", "name_en": "Arsenal FC"}, known), "Arsenal")

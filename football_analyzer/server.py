@@ -249,6 +249,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 ah_line=fx.get("ah_line"),
                 odds_ahh=fx.get("odds_ahh"),
                 odds_aha=fx.get("odds_aha"),
+                corner_line=fx.get("corner_line"),
+                odds_co=fx.get("odds_co"),
+                odds_cu=fx.get("odds_cu"),
                 match_date=fx.get("date"),
             )
             best_bet = analysis["best_value_bet"]
