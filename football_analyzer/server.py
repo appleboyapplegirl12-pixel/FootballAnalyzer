@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from backtester import run_walkforward_backtest
-from config import LEAGUES, STATIC_DIR
+from config import DEFAULT_SETTINGS, LEAGUES, STATIC_DIR
 from data_fetcher import (
     load_fixtures,
     load_league_matches,
@@ -214,6 +214,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         search = ((qs.get("q") or [""])[0]).strip().lower()
         only_odds = (qs.get("only_odds") or ["0"])[0] == "1"
         parlay_only = (qs.get("parlay_only") or ["0"])[0] == "1"
+        draw_min = float((qs.get("draw_min") or [str(DEFAULT_SETTINGS["draw_odds_min"])])[0])
+        draw_max = float((qs.get("draw_max") or [str(DEFAULT_SETTINGS["draw_odds_max"])])[0])
+        exclude_high_vol = (qs.get("exclude_high_vol") or ["0"])[0] == "1"
 
         raw_fixtures = load_fixtures(league=league)
         results = []
@@ -252,8 +255,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             best_ev_pct = (best_bet["ev"] * 100.0) if (best_bet and best_bet["ev"] is not None) else -999.0
             if min_ev_pct > -50 and best_ev_pct < min_ev_pct:
                 continue
-            if parlay_only and not analysis.get("contrarian", {}).get("parlay_safe", True):
+            if parlay_only and not analysis.get("is_parlay_anchor", False):
                 continue
+            if exclude_high_vol and best_bet:
+                is_draw_bet = best_bet.get("market") == "1X2" and best_bet.get("selection") == "D"
+                b_odd = best_bet.get("book_odds")
+                if best_bet.get("high_odds_draw_or_longshot_warning"):
+                    continue
+                if is_draw_bet and b_odd is not None and (b_odd < draw_min or b_odd > draw_max):
+                    continue
 
             results.append(
                 {

@@ -11,6 +11,13 @@ import numpy as np
 import pandas as pd
 
 from config import DEFAULT_MODEL_WEIGHTS, DEFAULT_SETTINGS, LEAGUES
+from risk_controls import (
+    assess_match_risk,
+    calc_risk_adjusted_kelly_from_ev,
+    enrich_market_risk,
+    evaluate_parlay_anchor,
+    select_best_value_bet,
+)
 from team_names_zh import to_zh
 
 
@@ -47,16 +54,27 @@ def devig_odds(odds_list: list[float | None]) -> list[float | None]:
     return [p / total for p in inv]
 
 
-def calc_kelly(prob: float, odds: float, fraction: float = 0.25, max_pct: float = 0.05) -> float:
-    """Fractional Kelly criterion stake as fraction of bankroll."""
+def calc_kelly(
+    prob: float,
+    odds: float,
+    fraction: float = 0.25,
+    max_pct: float = 0.05,
+    high_odds_warning: bool = False,
+) -> float:
+    """Fractional Kelly criterion stake as fraction of bankroll with high-odds longshot discount."""
     if odds <= 1.0 or prob <= 0.0:
         return 0.0
-    b = odds - 1.0
-    q = 1.0 - prob
-    full_kelly = (b * prob - q) / b
-    if full_kelly <= 0:
+    ev = prob * odds - 1.0
+    if ev <= 0.0:
         return 0.0
-    return min(max_pct, full_kelly * fraction)
+    stake, _, _ = calc_risk_adjusted_kelly_from_ev(
+        ev=ev,
+        odds=odds,
+        fraction=fraction,
+        max_pct=max_pct,
+        high_odds_warning=high_odds_warning,
+    )
+    return stake
 
 
 _AH_ZH_LABELS = {
@@ -170,11 +188,8 @@ def eval_asian_handicap(
 
     kelly_pct = 0.0
     if odds is not None and odds > 1.0 and ev > 0:
-        full_k = ev / (odds - 1.0)
-        kelly_pct = min(
-            DEFAULT_SETTINGS["max_stake_pct"],
-            full_k * DEFAULT_SETTINGS["kelly_fraction"],
-        ) * 100.0
+        stake_f, _, _ = calc_risk_adjusted_kelly_from_ev(ev=ev, odds=odds)
+        kelly_pct = stake_f * 100.0
 
     return {
         "line": round(eff_line, 2),
@@ -271,11 +286,8 @@ def eval_over_under_matrix(
 
     kelly_pct = 0.0
     if odds is not None and odds > 1.0 and ev > 0:
-        full_k = ev / (odds - 1.0)
-        kelly_pct = min(
-            DEFAULT_SETTINGS["max_stake_pct"],
-            full_k * DEFAULT_SETTINGS["kelly_fraction"],
-        ) * 100.0
+        stake_f, _, _ = calc_risk_adjusted_kelly_from_ev(ev=ev, odds=odds)
+        kelly_pct = stake_f * 100.0
 
     return {
         "line": round(float(line), 2),
@@ -1125,11 +1137,8 @@ def blend_market_eval(
 
     kelly_pct = 0.0
     if blended_ev > 0:
-        full_k = blended_ev / (float(book_odds) - 1.0)
-        kelly_pct = min(
-            DEFAULT_SETTINGS["max_stake_pct"],
-            full_k * DEFAULT_SETTINGS["kelly_fraction"],
-        ) * 100.0
+        stake_f, _, _ = calc_risk_adjusted_kelly_from_ev(ev=blended_ev, odds=book_odds)
+        kelly_pct = stake_f * 100.0
 
     out["eff_prob"] = round(blended_p, 4)
     out["fair_odds"] = round(blended_fair, 2)
@@ -1226,6 +1235,8 @@ def evaluate_rules(
     best_ev: float | None = None,
     corner_res: dict[str, Any] | None = None,
     contrarian_info: dict[str, Any] | None = None,
+    best_bet: dict[str, Any] | None = None,
+    match_risk: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute interpretable 0-100 rule scores and Chinese insight tags."""
     hs = tracker.get_team_summary(home)
@@ -1300,15 +1311,31 @@ def evaluate_rules(
     elif h2h_n >= 3 and h2h_wins_a >= h2h_wins_h + 2:
         tags.append({"text": "客隊對賽佔優", "tone": "sky"})
 
-    if contrarian_info and contrarian_info.get("is_volatile"):
+    has_longshot_warn = bool(best_bet and best_bet.get("high_odds_draw_or_longshot_warning"))
+    has_hi_vol_warn = bool(best_bet and best_bet.get("high_volatility_warning"))
+    is_parlay_anchor = bool(contrarian_info and contrarian_info.get("is_parlay_anchor"))
+
+    if has_longshot_warn:
+        tags.insert(0, {"text": "⚠️ 高賠和局／冷門EV覆核", "tone": "rose"})
+    elif contrarian_info and contrarian_info.get("is_volatile"):
         tags.insert(0, {"text": "⚠️ 逆向高波動（僅宜單場）", "tone": "rose"})
+    elif has_hi_vol_warn:
+        tags.insert(0, {"text": "⚠️ 高波幅冷門訊號", "tone": "amber"})
     elif best_ev is not None and best_ev >= 0.05:
         tags.append({"text": f"高價值 EV +{best_ev * 100:.1f}%", "tone": "gold"})
     elif best_ev is not None and best_ev >= 0.02:
         tags.append({"text": f"正期望值 +{best_ev * 100:.1f}%", "tone": "emerald"})
 
-    if contrarian_info and contrarian_info.get("parlay_safe") and best_ev is not None and best_ev >= 0.02:
+    if is_parlay_anchor:
         tags.append({"text": "🛡️ 過關穩膽", "tone": "emerald"})
+
+    if match_risk and match_risk.get("cup_or_mismatch_warning"):
+        if match_risk.get("is_cup") and match_risk.get("is_mismatch"):
+            tags.insert(0, {"text": "🏆 盃賽輪換＋強弱懸殊", "tone": "amber"})
+        elif match_risk.get("is_cup"):
+            tags.insert(0, {"text": "🏆 盃賽留意輪換／陣容深度", "tone": "amber"})
+        else:
+            tags.insert(0, {"text": "⚠️ 強弱懸殊防高估守和", "tone": "amber"})
 
     if corner_res and corner_res.get("available"):
         if corner_res["exp_total"] >= 10.7:
@@ -1556,13 +1583,25 @@ class LeagueAnalyzer:
                     }
                 )
 
-        value_bets = [m for m in markets if m["ev"] is not None and m["ev"] > 0]
-        value_bets.sort(key=lambda x: x["ev"], reverse=True)
-        best_bet = value_bets[0] if value_bets else None
+        # Assess match-level cup rotation & Elo/xG mismatch risk
+        match_risk = assess_match_risk(
+            league=self.league,
+            elo_h=elo_h,
+            elo_a=elo_a,
+            xg_home=poisson_res["xg_home"],
+            xg_away=poisson_res["xg_away"],
+        )
+
+        # Enrich every market with EV inflation guardrails, draw odds range check, and discounted Kelly
+        markets = [enrich_market_risk(m, match_risk=match_risk) for m in markets]
+
+        best_bet, flagged_longshot_bet = select_best_value_bet(markets)
         best_ev = best_bet["ev"] if best_bet else None
 
-        # Determine confidence grade
-        if best_ev is not None and best_ev >= 0.08:
+        # Determine confidence grade (protect against extreme-EV longshot/draw inflation)
+        if best_bet and best_bet.get("high_odds_draw_or_longshot_warning"):
+            grade = "C"
+        elif best_ev is not None and best_ev >= 0.08:
             grade = "S"
         elif best_ev is not None and best_ev >= 0.04:
             grade = "A"
@@ -1587,8 +1626,17 @@ class LeagueAnalyzer:
             odds_a=odds_a,
         )
 
-        # Downgrade confidence grade slightly if contrarian & volatile
-        if contrarian["is_volatile"] and grade in ("S", "A"):
+        # Strictly evaluate Parlay Anchor eligibility (high win prob >=55%, non-volatile, non-draw/longshot, EV >= +6%)
+        parlay_eval = evaluate_parlay_anchor(best_bet=best_bet, contrarian_info=contrarian)
+        is_parlay_anchor = bool(parlay_eval["is_parlay_anchor"])
+        contrarian["is_parlay_anchor"] = is_parlay_anchor
+        contrarian["parlay_safe"] = is_parlay_anchor
+        contrarian["parlay_anchor_reject_reasons"] = parlay_eval["reject_reasons"]
+        if best_bet is not None:
+            best_bet["is_parlay_anchor"] = is_parlay_anchor
+
+        # Downgrade confidence grade if contrarian/volatile or high-volatility longshot
+        if (contrarian["is_volatile"] or (best_bet and best_bet.get("high_volatility_warning"))) and grade in ("S", "A"):
             grade = "B"
 
         # Top statistical pick even when odds are absent
@@ -1604,11 +1652,9 @@ class LeagueAnalyzer:
             best_ev=best_ev,
             corner_res=corner_res,
             contrarian_info=contrarian,
+            best_bet=best_bet,
+            match_risk=match_risk,
         )
-        if LEAGUES.get(self.league, {}).get("is_cup"):
-            rules["tags"] = (
-                [{"text": "🏆 盃賽留意正選輪換", "tone": "amber"}] + rules.get("tags", [])
-            )[:6]
 
         # Effective Over/Under 2.5 headline probabilities (market-blended if 2.5 odds provided)
         blended_o25 = ou_o_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_o_eval.get("blended")) else poisson_res["over_25"]
@@ -1644,6 +1690,12 @@ class LeagueAnalyzer:
                 "ou_table": poisson_res["ou_table"],
             },
             "contrarian": contrarian,
+            "match_risk": match_risk,
+            "is_parlay_anchor": is_parlay_anchor,
+            "high_odds_draw_or_longshot_warning": bool(
+                best_bet and best_bet.get("high_odds_draw_or_longshot_warning")
+            ),
+            "flagged_longshot_bet": flagged_longshot_bet,
             "corners": corner_res,
             "markets": markets,
             "asian_handicap": {

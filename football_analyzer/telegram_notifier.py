@@ -17,7 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from config import LEAGUES
+from config import DEFAULT_SETTINGS, LEAGUES
 from data_fetcher import load_fixtures, load_league_matches, load_meta
 from models import LeagueAnalyzer
 from team_names_zh import to_zh
@@ -109,37 +109,56 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
 
 
 def build_telegram_messages(
-    min_ev: float = 0.04,
+    min_ev: float = 0.06,
     max_picks: int = 8,
     days_window: int = 4,
     dashboard_url: str | None = None,
+    draw_odds_min: float | None = None,
+    draw_odds_max: float | None = None,
 ) -> list[str]:
     """Build concise, mobile-readable HTML Telegram briefing message(s)."""
     now_hkt = datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT")
     items = _collect_analyzed_fixtures(days_window=days_window)
     meta = load_meta()
 
-    # Filter realistic value picks (avoid extreme longshots > 5.0 in headline alerts)
-    value_picks = []
-    for it in items:
-        bv = it["analysis"]["best_value_bet"]
-        if (
-            bv is not None
-            and bv["ev"] is not None
-            and bv["ev"] >= min_ev
-            and bv["book_odds"] is not None
-            and 1.35 <= bv["book_odds"] <= 5.00
-        ):
-            value_picks.append(it)
+    d_min = float(draw_odds_min if draw_odds_min is not None else DEFAULT_SETTINGS["draw_odds_min"])
+    d_max = float(draw_odds_max if draw_odds_max is not None else DEFAULT_SETTINGS["draw_odds_max"])
 
-    # Split into Parlay-Safe picks vs Contrarian High-Volatility (single-only) picks
-    parlay_picks = [it for it in value_picks if it["analysis"].get("contrarian", {}).get("parlay_safe", True)]
-    volatile_picks = [it for it in value_picks if it["analysis"].get("contrarian", {}).get("is_volatile", False)]
+    # Collect positive-EV picks meeting min_ev, separating strict Parlay Anchors vs High-Volatility/Warning picks
+    parlay_picks: list[dict[str, Any]] = []
+    regular_value_picks: list[dict[str, Any]] = []
+    volatile_picks: list[dict[str, Any]] = []
+
+    for it in items:
+        an = it["analysis"]
+        bv = an.get("best_value_bet")
+        if bv is None or bv.get("ev") is None or bv.get("book_odds") is None:
+            continue
+        if float(bv["ev"]) < min_ev or float(bv["book_odds"]) < 1.30:
+            continue
+
+        is_draw = bv.get("market") == "1X2" and bv.get("selection") == "D"
+        draw_out = is_draw and (float(bv["book_odds"]) < d_min or float(bv["book_odds"]) > d_max)
+        is_warned = bool(
+            bv.get("high_odds_draw_or_longshot_warning")
+            or bv.get("high_volatility_warning")
+            or draw_out
+            or an.get("contrarian", {}).get("is_volatile", False)
+        )
+
+        if an.get("is_parlay_anchor", False) and not is_warned:
+            parlay_picks.append(it)
+        elif is_warned:
+            volatile_picks.append(it)
+        elif float(bv["book_odds"]) <= 5.00:
+            regular_value_picks.append(it)
+        else:
+            volatile_picks.append(it)
 
     lines: list[str] = [
         f"⚽ <b>Football Quant 每日賽前簡報</b>",
         f"🕒 更新時間：<code>{_esc(now_hkt)}</code>",
-        f"📊 未來賽程：<b>{len(items)}</b> 場 ｜ 過關穩膽：<b>{len(parlay_picks)}</b> 場 ｜ 逆向單場：<b>{len(volatile_picks)}</b> 場",
+        f"📊 未來賽程：<b>{len(items)}</b> 場 ｜ 🛡️ 過關穩膽：<b>{len(parlay_picks)}</b> 場 ｜ 💎 單場價值：<b>{len(regular_value_picks)}</b> 場 ｜ ⚠️ 高波幅/覆核：<b>{len(volatile_picks)}</b> 場",
     ]
     if dashboard_url:
         lines.append(f"📱 <a href=\"{_esc(dashboard_url)}\">打開手機版互動 Dashboard（查波膽／讓球／角球／自訂馬會賠率）</a>")
@@ -156,57 +175,75 @@ def build_telegram_messages(
         dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
         h_zh = to_zh(an["home_team"])
         a_zh = to_zh(an["away_team"])
-        warn_txt = ""
-        if is_vol:
-            reason = an.get("contrarian", {}).get("reason", "")
-            warn_txt = f"\n   ⚠️ <i>逆向高波動（僅宜單場）：{_esc(reason)}</i>"
+        kelly_tag = f"凱利 {bv['kelly_pct']:.1f}%" + (" (高賠折減)" if bv.get("kelly_discounted") else "")
+        warn_parts: list[str] = []
+        if bv.get("high_odds_draw_or_longshot_warning"):
+            warn_parts.append("高賠和局／冷門極端EV，請人工覆核賠率來源與非線性高估")
+        elif is_vol and an.get("contrarian", {}).get("reason"):
+            warn_parts.append(f"逆向高波動（僅宜單場）：{an['contrarian']['reason']}")
+        elif bv.get("risk_warnings"):
+            warn_parts.append(bv["risk_warnings"][0])
+        mr = an.get("match_risk") or {}
+        if mr.get("cup_or_mismatch_warning") and mr.get("note"):
+            warn_parts.append(mr["note"])
+        warn_txt = f"\n   ⚠️ <i>{_esc('；'.join(warn_parts))}</i>" if warn_parts else ""
         return (
             f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> "
             f"<i>({_esc(dt_label)})</i>\n"
             f"   🎯 <b>{_esc(bv['label'])}</b> @{bv['book_odds']:.2f} "
-            f"(公平 {bv['fair_odds']:.2f}) ｜ <b>EV +{bv['ev']*100:.1f}%</b> ｜ 凱利 {bv['kelly_pct']:.1f}%\n"
+            f"(勝率 {bv['model_prob']*100:.0f}% / 公平 {bv['fair_odds']:.2f}) ｜ <b>EV +{bv['ev']*100:.1f}%</b> ｜ {kelly_tag}\n"
             f"   📈 勝平負 {ens['H']*100:.0f}%/{ens['D']*100:.0f}%/{ens['A']*100:.0f}% ｜ "
             f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}% ｜ 波膽 {top_sc}\n"
             f"   🏷️ {_esc(tags)}{warn_txt}"
         )
 
     if parlay_picks:
-        lines.append("<b>🛡️ 過關穩膽價值推薦（已過濾逆向分歧）</b>")
+        lines.append(f"<b>🛡️ 過關穩膽推薦（勝率 ≥55%、EV ≥+{min_ev*100:.0f}%、已排除高賠和局與逆向波動）</b>")
         for idx, it in enumerate(parlay_picks[:max_picks], start=1):
             lines.append(_format_pick_line(idx, it, is_vol=False))
     else:
-        lines.append("目前未來數日暫無符合過關穩膽 EV 門檻（賠率 1.35–5.00）的賽事。")
+        lines.append(f"目前未來數日暫無符合嚴格過關穩膽條件（勝率 ≥55%、EV ≥+{min_ev*100:.0f}%、非高賠和局/冷門）的賽事。")
+
+    if regular_value_picks:
+        lines.append("")
+        lines.append(f"<b>💎 單場價值參考（和局區間 {d_min:.2f}–{d_max:.2f}，未達過關穩膽門檻）</b>")
+        for idx, it in enumerate(regular_value_picks[:4], start=1):
+            lines.append(_format_pick_line(idx, it, is_vol=False))
 
     if volatile_picks:
         lines.append("")
-        lines.append("<b>⚠️ 逆向高波動（僅宜單場，已排除出過關清單）</b>")
+        lines.append("<b>⚠️ 高波幅／高賠冷門覆核清單（嚴禁過關，已套用 0.5x 凱利折減）</b>")
         for idx, it in enumerate(volatile_picks[:3], start=1):
             lines.append(_format_pick_line(idx, it, is_vol=True))
 
-    # Add up to 3 high-confidence Parlay-Safe model picks (strictly excluding volatile matches)
+    # Add up to 3 high-confidence model picks (strictly excluding volatile/cup-mismatch high-risk draws)
     shown_keys = {
         (x["analysis"]["home_team"], x["analysis"]["away_team"])
-        for x in (parlay_picks[:max_picks] + volatile_picks[:3])
+        for x in (parlay_picks[:max_picks] + regular_value_picks[:4] + volatile_picks[:3])
     }
     conf_picks = [
         x for x in items
         if (x["analysis"]["home_team"], x["analysis"]["away_team"]) not in shown_keys
-        and x["analysis"].get("contrarian", {}).get("parlay_safe", True)
+        and not x["analysis"].get("contrarian", {}).get("is_volatile", False)
+        and x["analysis"]["top_pick"]["selection"] != "D"
+        and x["analysis"]["top_pick"]["prob"] >= 0.55
     ]
     conf_picks.sort(key=lambda x: x["analysis"]["top_pick"]["prob"], reverse=True)
     if conf_picks:
         lines.append("")
-        lines.append("<b>🔥 過關穩膽焦點（三子模型方向一致）</b>")
+        lines.append("<b>🔥 高確定性焦點（主/客勝模型機率 ≥ 55%）</b>")
         for it in conf_picks[:3]:
             an = it["analysis"]
             g = an["goals"]
+            mr = an.get("match_risk") or {}
+            cup_note = " ｜ ⚠️ 盃賽/懸殊留意輪換" if mr.get("cup_or_mismatch_warning") else ""
             dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
             h_zh = to_zh(an["home_team"])
             a_zh = to_zh(an["away_team"])
             lines.append(
                 f"• <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> ({_esc(dt_label)})\n"
                 f"  傾向：<b>{_esc(an['top_pick']['label'])}</b> ({an['top_pick']['prob']*100:.0f}%) ｜ "
-                f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}%"
+                f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}%{cup_note}"
             )
 
     lines.append("")
@@ -279,7 +316,9 @@ def send_telegram_messages(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Send Football Quant daily briefing to Telegram")
-    parser.add_argument("--min-ev", type=float, default=0.04, help="Minimum EV threshold (default: 0.04)")
+    parser.add_argument("--min-ev", type=float, default=0.06, help="Minimum EV threshold (default: 0.06)")
+    parser.add_argument("--draw-min", type=float, default=DEFAULT_SETTINGS["draw_odds_min"], help="Reasonable Draw min odds")
+    parser.add_argument("--draw-max", type=float, default=DEFAULT_SETTINGS["draw_odds_max"], help="Reasonable Draw max odds")
     parser.add_argument("--max-picks", type=int, default=8, help="Max value picks to list")
     parser.add_argument("--days", type=int, default=4, help="Upcoming days window")
     parser.add_argument("--dashboard-url", default=os.environ.get("DASHBOARD_URL", ""), help="Mobile dashboard URL")
@@ -292,6 +331,8 @@ def main() -> None:
         max_picks=args.max_picks,
         days_window=args.days,
         dashboard_url=dash_url,
+        draw_odds_min=args.draw_min,
+        draw_odds_max=args.draw_max,
     )
 
     if args.dry_run:

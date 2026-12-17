@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from config import DEFAULT_MODEL_WEIGHTS
+from risk_controls import calc_risk_adjusted_kelly_from_ev
 from models import (
     DixonColesPoisson,
     EloRatingSystem,
@@ -205,7 +206,11 @@ def run_walkforward_backtest(
             if best_cand is not None and bankroll > 0.5:
                 mtype, sel, prob, odd, ev, prof_1u, out_code = best_cand
                 if staking == "kelly":
-                    frac = min(0.05, max(0.0, (ev / (odd - 1.0)) * kelly_fraction))
+                    frac, _, _ = calc_risk_adjusted_kelly_from_ev(
+                        ev=ev,
+                        odds=odd,
+                        fraction=kelly_fraction,
+                    )
                     stake = max(0.0, bankroll * frac)
                 else:
                     stake = 1.0  # flat 1 unit

@@ -15,7 +15,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from backtester import run_walkforward_backtest
-from config import LEAGUES, STATIC_DIR
+from config import DEFAULT_SETTINGS, LEAGUES, STATIC_DIR
 from data_fetcher import load_fixtures, load_league_matches, load_meta, refresh_all_data
 from models import LeagueAnalyzer
 from team_names_zh import TEAM_ZH
@@ -224,6 +224,22 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
         "mode": "static",
         "generated_at_hkt": now_hkt,
         "team_zh": TEAM_ZH,
+        "risk_settings": {
+            "draw_odds_min": DEFAULT_SETTINGS["draw_odds_min"],
+            "draw_odds_max": DEFAULT_SETTINGS["draw_odds_max"],
+            "longshot_odds_threshold": DEFAULT_SETTINGS["longshot_odds_threshold"],
+            "prob_gap_warning_threshold": DEFAULT_SETTINGS["prob_gap_warning_threshold"],
+            "extreme_ev_warning_threshold": DEFAULT_SETTINGS["extreme_ev_warning_threshold"],
+            "parlay_anchor_min_prob": DEFAULT_SETTINGS["parlay_anchor_min_prob"],
+            "parlay_anchor_min_ev": DEFAULT_SETTINGS["parlay_anchor_min_ev"],
+            "parlay_anchor_max_odds": DEFAULT_SETTINGS["parlay_anchor_max_odds"],
+            "high_odds_kelly_threshold": DEFAULT_SETTINGS["high_odds_kelly_threshold"],
+            "high_odds_kelly_discount": DEFAULT_SETTINGS["high_odds_kelly_discount"],
+            "high_odds_max_stake_pct": DEFAULT_SETTINGS["high_odds_max_stake_pct"],
+            "extreme_warn_max_stake_pct": DEFAULT_SETTINGS["extreme_warn_max_stake_pct"],
+            "mismatch_elo_gap": DEFAULT_SETTINGS["mismatch_elo_gap"],
+            "mismatch_xg_gap": DEFAULT_SETTINGS["mismatch_xg_gap"],
+        },
         "status": {
             "ok": True,
             "updated_at": now_hkt,

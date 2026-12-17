@@ -184,6 +184,21 @@ DEFAULT_SETTINGS = {
     "elo_home_adv": 60.0,
     "poisson_decay": 0.0025,
     "dixon_coles_rho": -0.06,
+    # Value Signal & Risk Control Guardrails
+    "draw_odds_min": 2.60,                # 和局合理賠率下限（可設定）
+    "draw_odds_max": 4.50,                # 和局合理賠率上限（可設定）
+    "longshot_odds_threshold": 6.00,      # 高賠冷門賠率門檻
+    "prob_gap_warning_threshold": 0.08,   # 模型與去水市場隱含機率差距門檻 (8%)
+    "extreme_ev_warning_threshold": 0.50, # 極端高 EV 覆核警示門檻 (+50%)
+    "parlay_anchor_min_prob": 0.55,       # 過關穩膽最低勝率門檻 (55%)
+    "parlay_anchor_min_ev": 0.06,         # 過關穩膽最低 EV 門檻 (HKJC 實戰 +6%)
+    "parlay_anchor_max_odds": 3.20,       # 過關穩膽賠率上限（杜絕高賠冷門/和局）
+    "high_odds_kelly_threshold": 5.00,    # 啟動凱利保守折減之高賠門檻
+    "high_odds_kelly_discount": 0.50,     # 高賠冷門凱利折減系數 (0.5x -> 1/8 Kelly)
+    "high_odds_max_stake_pct": 0.015,     # 高賠冷門單注資金上限 (1.5%)
+    "extreme_warn_max_stake_pct": 0.010,  # 極端高 EV 警示單注資金上限 (1.0%)
+    "mismatch_elo_gap": 180.0,            # 強弱懸殊 Elo 差距提示門檻
+    "mismatch_xg_gap": 1.10,              # 強弱懸殊 xG 差距提示門檻
 }
 
 # Normalization map from ESPN / external team names -> canonical dataset names
