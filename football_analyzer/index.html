@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=3" />
+  <link rel="stylesheet" href="static/styles.css?v=10" />
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <a href="racing/" class="btn btn-sm" style="text-decoration:none; border-color:#f59e0b; color:#fbbf24;">🏇 切換香港賽馬</a>
       <div id="status-pill" class="status-pill">正在載入數據狀態...</div>
       <button id="btn-refresh" class="btn btn-primary" onclick="refreshData()">
         <span>🔄 一鍵更新數據與賽程</span>
@@ -43,7 +44,7 @@
         <div class="kpi-card">
           <div class="kpi-label">已載入歷史場次</div>
           <div id="kpi-total-matches" class="kpi-value">-</div>
-          <div id="kpi-leagues-ready" class="kpi-sub">英超・西甲・意甲・德甲・歐聯・歐霸・日職</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">五大／英冠甲・西乙・日澳職・歐戰及國內盃（共 16 項）</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">即將開賽場次</div>
@@ -66,14 +67,40 @@
         <div class="field">
           <label>聯賽</label>
           <select id="filter-league" onchange="loadFixtures()">
-            <option value="ALL">全部賽事</option>
-            <option value="E0">英超 (Premier League)</option>
-            <option value="SP1">西甲 (La Liga)</option>
-            <option value="I1">意甲 (Serie A)</option>
-            <option value="D1">德甲 (Bundesliga)</option>
-            <option value="UCL">歐聯 (Champions League)</option>
-            <option value="UEL">歐霸 (Europa League)</option>
-            <option value="J1">日職 (J1 League)</option>
+            <option value="ALL">全部賽事 (16項)</option>
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="field">
+          <label>開波日期 (HKT)</label>
+          <select id="filter-date" onchange="loadFixtures()">
+            <option value="ALL">全部賽程</option>
+            <option value="24H">未來 24 小時（今晚／聽朝）</option>
+            <option value="TODAY">今日賽事</option>
+            <option value="TOMORROW">明日賽事</option>
+            <option value="3D">未來 3 日</option>
+            <option value="7D">未來 7 日</option>
           </select>
         </div>
         <div class="field">
@@ -82,17 +109,33 @@
             <option value="-100">全部顯示</option>
             <option value="0">僅正期望值 (&gt; 0%)</option>
             <option value="3">EV ≥ +3%</option>
-            <option value="5">EV ≥ +5%</option>
+            <option value="6">EV ≥ +6% (穩膽標準)</option>
             <option value="8">EV ≥ +8%</option>
           </select>
         </div>
-        <div class="field" style="flex:1; min-width:180px;">
+        <div class="field" style="min-width:82px; width:88px;">
+          <label>和局下限</label>
+          <input id="filter-draw-min" type="number" step="0.10" min="1.50" max="6.00" value="2.60" onchange="loadFixtures()" />
+        </div>
+        <div class="field" style="min-width:82px; width:88px;">
+          <label>和局上限</label>
+          <input id="filter-draw-max" type="number" step="0.10" min="2.50" max="15.00" value="4.50" onchange="loadFixtures()" />
+        </div>
+        <div class="field" style="flex:1; min-width:160px;">
           <label>搜尋球隊</label>
-          <input id="filter-search" type="text" placeholder="輸入球隊名稱 (e.g. Arsenal, Real Madrid)..." oninput="debouncedFixtures()" />
+          <input id="filter-search" type="text" placeholder="輸入中／英文隊名 (e.g. 阿仙奴, 皇馬, 神戶)..." oninput="debouncedFixtures()" />
         </div>
         <label class="field checkbox-field">
           <input id="filter-only-odds" type="checkbox" onchange="loadFixtures()" />
           <span>僅顯示有莊家賠率</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-exclude-high-vol" type="checkbox" onchange="loadFixtures()" />
+          <span>過濾高賠和局／極端EV警示</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-parlay-only" type="checkbox" onchange="loadFixtures()" />
+          <span>🛡️ 僅過關穩膽（勝率≥55%·EV≥+6%）</span>
         </label>
       </div>
 
@@ -104,20 +147,51 @@
     <!-- TAB 2: CUSTOM MATCHUP ANALYZER -->
     <section id="tab-analyzer" class="tab-panel">
       <div class="card">
-        <div class="card-title">
-          <span>選擇對戰組合與即時賠率（可手動輸入馬會 HKJC / Bet365 賠率即時計算 EV 與凱利注碼）</span>
+        <div class="card-title" style="flex-wrap:wrap; gap:8px;">
+          <span>選擇對戰組合與即時賠率（可手動輸入，或直接上載馬會 App 截圖自動填入）</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="screenshot-input" type="file" accept="image/*" style="display:none;" onchange="handleScreenshotUpload(event)" />
+            <button id="btn-scan-shot" type="button" class="btn btn-primary btn-sm" onclick="triggerScreenshotPicker()">📸 上載馬會截圖自動填表</button>
+            <button type="button" class="btn btn-sm" onclick="toggleApiKeyBox()">🔑 <span id="or-key-badge">設定免費 Key</span></button>
+          </div>
         </div>
+        <div id="or-key-box" style="display:none; margin-bottom:14px; padding:12px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
+            請於 <a href="https://openrouter.ai/keys" target="_blank" style="color:var(--accent);">openrouter.ai/keys</a> 免費建立 API Key（香港免 VPN、用 Google 帳號免費註冊免信用卡）。Key 只儲存於你本機瀏覽器，絕不上傳。
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input id="or-api-key-input" type="password" placeholder="貼上 sk-or-v1-..." style="flex:1; min-width:200px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveOpenRouterKey()">💾 儲存於本機</button>
+            <button type="button" class="btn btn-sm" onclick="clearOpenRouterKey()">🗑️ 清除</button>
+          </div>
+        </div>
+        <div id="scan-status-bar" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
         <div class="filter-bar" style="margin-bottom:0; border:none; padding:0; background:transparent;">
           <div class="field">
             <label>聯賽</label>
             <select id="an-league" onchange="loadAnalyzerTeams()">
-              <option value="E0">英超 (E0)</option>
-              <option value="SP1">西甲 (SP1)</option>
-              <option value="I1">意甲 (I1)</option>
-              <option value="D1">德甲 (D1)</option>
-              <option value="UCL">歐聯 (UCL)</option>
-              <option value="UEL">歐霸 (UEL)</option>
-              <option value="J1">日職 (J1)</option>
+              <optgroup label="歐洲主流聯賽">
+                <option value="E0">英超 (E0)</option>
+                <option value="SP1">西甲 (SP1)</option>
+                <option value="I1">意甲 (I1)</option>
+                <option value="D1">德甲 (D1)</option>
+                <option value="E1">英冠 (E1)</option>
+                <option value="E2">英甲 (E2)</option>
+                <option value="SP2">西乙 (SP2)</option>
+              </optgroup>
+              <optgroup label="亞太聯賽">
+                <option value="J1">日職 (J1)</option>
+                <option value="AUS">澳職 (AUS)</option>
+              </optgroup>
+              <optgroup label="歐洲及國內盃賽">
+                <option value="UCL">歐聯 (UCL)</option>
+                <option value="UEL">歐霸 (UEL)</option>
+                <option value="FA">英足總盃 (FA)</option>
+                <option value="EFL">英聯盃 (EFL)</option>
+                <option value="CDR">西班牙盃 (CDR)</option>
+                <option value="DFB">德國盃 (DFB)</option>
+                <option value="COPPA">意大利盃 (COPPA)</option>
+              </optgroup>
             </select>
           </div>
           <div class="field" style="min-width:170px;">
@@ -144,13 +218,84 @@
             <label>客勝賠率</label>
             <input id="an-odd-a" type="number" step="0.01" min="1.01" placeholder="3.30" />
           </div>
+          <div class="field" style="min-width:110px;">
+            <label>大小球盤口線</label>
+            <select id="an-ou-line">
+              <option value="1.5">1.5 球</option>
+              <option value="1.75">1.5/2 球</option>
+              <option value="2.0">2 球 (走盤)</option>
+              <option value="2.25">2/2.5 球</option>
+              <option value="2.5" selected>2.5 球 (預設)</option>
+              <option value="2.75">2.5/3 球</option>
+              <option value="3.0">3 球 (走盤)</option>
+              <option value="3.25">3/3.5 球</option>
+              <option value="3.5">3.5 球</option>
+              <option value="3.75">3.5/4 球</option>
+              <option value="4.0">4 球 (走盤)</option>
+            </select>
+          </div>
           <div class="field" style="min-width:85px; width:90px;">
-            <label>大 2.5 賠率</label>
+            <label>大球賠率</label>
             <input id="an-odd-o25" type="number" step="0.01" min="1.01" placeholder="1.85" />
           </div>
           <div class="field" style="min-width:85px; width:90px;">
-            <label>細 2.5 賠率</label>
+            <label>細球賠率</label>
             <input id="an-odd-u25" type="number" step="0.01" min="1.01" placeholder="1.95" />
+          </div>
+          <div class="field" style="min-width:145px;">
+            <label>主隊讓球盤 (AH)</label>
+            <select id="an-ah-line">
+              <option value="AUTO">自動推薦盤口</option>
+              <option value="-2.0">讓兩球 (-2)</option>
+              <option value="-1.75">讓球半/二 (-1.75)</option>
+              <option value="-1.5">讓球半 (-1.5)</option>
+              <option value="-1.25">讓一/球半 (-1.25)</option>
+              <option value="-1.0">讓一球 (-1)</option>
+              <option value="-0.75">讓半/一 (-0.75)</option>
+              <option value="-0.5">讓半球 (-0.5)</option>
+              <option value="-0.25">讓平/半 (-0.25)</option>
+              <option value="0.0">平手 (0)</option>
+              <option value="0.25">受讓平/半 (+0.25)</option>
+              <option value="0.5">受讓半球 (+0.5)</option>
+              <option value="0.75">受讓半/一 (+0.75)</option>
+              <option value="1.0">受讓一球 (+1)</option>
+              <option value="1.25">受讓一/球半 (+1.25)</option>
+              <option value="1.5">受讓球半 (+1.5)</option>
+              <option value="1.75">受讓球半/二 (+1.75)</option>
+              <option value="2.0">受讓兩球 (+2)</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:95px;">
+            <label>主讓球賠率</label>
+            <input id="an-odd-ahh" type="number" step="0.01" min="1.01" placeholder="1.90" />
+          </div>
+          <div class="field" style="min-width:85px; width:95px;">
+            <label>客受讓賠率</label>
+            <input id="an-odd-aha" type="number" step="0.01" min="1.01" placeholder="1.92" />
+          </div>
+          <div class="field" style="min-width:125px;">
+            <label>角球盤口 (歐陸聯賽/盃)</label>
+            <select id="an-corner-line">
+              <option value="AUTO">自動推薦線</option>
+              <option value="7.5">7.5 角</option>
+              <option value="8.5">8.5 角</option>
+              <option value="9.0">9 角 (走盤)</option>
+              <option value="9.5">9.5 角</option>
+              <option value="10.0">10 角 (走盤)</option>
+              <option value="10.5">10.5 角</option>
+              <option value="11.0">11 角 (走盤)</option>
+              <option value="11.5">11.5 角</option>
+              <option value="12.5">12.5 角</option>
+              <option value="13.5">13.5 角</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>大角賠率</label>
+            <input id="an-odd-co" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>細角賠率</label>
+            <input id="an-odd-cu" type="number" step="0.01" min="1.01" placeholder="1.90" />
           </div>
           <div class="field" style="min-width:110px;">
             <label>&nbsp;</label>
@@ -170,13 +315,28 @@
         <div class="field">
           <label>選擇聯賽</label>
           <select id="rank-league" onchange="loadRankings()">
-            <option value="E0">英超 (Premier League)</option>
-            <option value="SP1">西甲 (La Liga)</option>
-            <option value="I1">意甲 (Serie A)</option>
-            <option value="D1">德甲 (Bundesliga)</option>
-            <option value="UCL">歐聯 (Champions League)</option>
-            <option value="UEL">歐霸 (Europa League)</option>
-            <option value="J1">日職 (J1 League)</option>
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
           </select>
         </div>
         <div class="text-muted" style="font-size:12px; padding-bottom:6px;">
@@ -202,6 +362,8 @@
                 <th onclick="sortRankings('away_ppg')">客場均分</th>
                 <th onclick="sortRankings('o25_rate10')">近10大2.5%</th>
                 <th onclick="sortRankings('btts_rate10')">近10雙進%</th>
+                <th onclick="sortRankings('cf5')">近5角(博/失)</th>
+                <th onclick="sortRankings('co95_rate10')">近10大9.5角%</th>
               </tr>
             </thead>
             <tbody id="rankings-tbody"></tbody>
@@ -220,9 +382,13 @@
             <option value="SP1">西甲 (SP1)</option>
             <option value="I1">意甲 (I1)</option>
             <option value="D1">德甲 (D1)</option>
+            <option value="E1">英冠 (E1)</option>
+            <option value="E2">英甲 (E2)</option>
+            <option value="SP2">西乙 (SP2)</option>
+            <option value="J1">日職 (J1)</option>
+            <option value="AUS">澳職 (AUS)</option>
             <option value="UCL">歐聯 (UCL)</option>
             <option value="UEL">歐霸 (UEL)</option>
-            <option value="J1">日職 (J1)</option>
           </select>
         </div>
         <div class="field">
@@ -235,8 +401,9 @@
           <label>回測盤口</label>
           <select id="bt-market">
             <option value="1X2">1X2 勝平負</option>
+            <option value="AH">亞洲讓球盤 (AH)</option>
             <option value="OU25">大小球 2.5</option>
-            <option value="ALL">1X2 ＋ 大小球混合</option>
+            <option value="ALL">全盤口混合 (1X2/AH/大小)</option>
           </select>
         </div>
         <div class="field" style="min-width:105px; width:110px;">
@@ -273,6 +440,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=3"></script>
+  <script src="static/app.js?v=14"></script>
 </body>
 </html>
