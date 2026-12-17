@@ -20,6 +20,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from data_fetcher import load_racecard, load_recent_results
+from hkjc_racing_odds import enrich_meeting_with_live_odds, load_live_odds_cache
 from models import analyze_full_meeting
 
 HKT = timezone(timedelta(hours=8))
@@ -33,6 +34,9 @@ def build_racing_telegram_messages(dashboard_url: str | None = None) -> list[str
     racecard = load_racecard()
     results = load_recent_results()
     analyzed = analyze_full_meeting(racecard, results)
+    cached_odds = load_live_odds_cache()
+    if cached_odds and cached_odds.get("date") == (racecard.get("meeting") or {}).get("date"):
+        analyzed = enrich_meeting_with_live_odds(analyzed, cached_odds)
     races = analyzed.get("races", [])
     if not races:
         return []
@@ -47,6 +51,19 @@ def build_racing_telegram_messages(dashboard_url: str | None = None) -> list[str
     ]
     if dashboard_url:
         lines.append(f"📱 <a href=\"{_esc(dashboard_url)}\">打開手機版香港賽馬 Dashboard（睇步速圖／輸入臨場獨贏算 EV）</a>")
+
+    live_summ = analyzed.get("live_odds_summary") or {}
+    live_picks = live_summ.get("value_picks") or []
+    if live_summ.get("available") and live_picks:
+        lines.append("")
+        lines.append(f"<b>💎 馬會實盤 35/65 融合值博馬（已抓 {live_summ.get('open_races', 0)} 場即時獨贏）</b>")
+        for idx, vp in enumerate(live_picks[:4], 1):
+            pla_s = f" / 位置 @{vp['place_odds']:.1f}" if vp.get("place_odds") else ""
+            drop_s = f" 🔥落飛-{vp['odds_drop_value']:.0f}%" if vp.get("odds_drop_value") else ""
+            lines.append(
+                f"{idx}. <b>R{vp['race_no']} #{vp['horse_no']} {_esc(vp['horse_name'])}</b> "
+                f"獨贏 @{vp['win_odds']:.1f}{pla_s} ｜ <b>EV +{vp['ev']*100:.1f}%</b> ｜ 凱利 {vp['kelly_pct']:.1f}%{drop_s}"
+            )
 
     lines.append("")
     best_bets = analyzed.get("best_bets", [])[:3]

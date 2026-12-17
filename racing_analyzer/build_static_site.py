@@ -15,6 +15,12 @@ if str(BASE_DIR) not in sys.path:
 
 from backtester import run_walkforward_backtest
 from data_fetcher import STATIC_DIR, load_racecard, load_recent_results, refresh_racing_data
+from hkjc_racing_odds import (
+    HKJCRacingOddsClient,
+    enrich_meeting_with_live_odds,
+    load_live_odds_cache,
+    save_live_odds_cache,
+)
 from models import analyze_full_meeting
 
 
@@ -31,6 +37,32 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
     racecard = load_racecard()
     results = load_recent_results()
     analyzed = analyze_full_meeting(racecard, results)
+
+    # Fetch or load live HKJC WIN/PLA odds (non-blocking if pools haven't opened yet)
+    live_odds_payload: dict[str, Any] | None = None
+    meeting = racecard.get("meeting") or {}
+    m_date = meeting.get("date") or ""
+    m_venue = meeting.get("venue_code") or ""
+    race_nos = [int(r["race_no"]) for r in racecard.get("races", [])]
+
+    if refresh and m_date and m_venue and race_nos:
+        try:
+            print(f"正在連線馬會 GraphQL 檢查 {m_date} {m_venue} 實盤獨贏／位置賠率...")
+            cli = HKJCRacingOddsClient(request_delay_sec=0.35)
+            live_odds_payload = cli.fetch_meeting_odds(m_date, m_venue, race_nos)
+            save_live_odds_cache(live_odds_payload)
+            print(
+                f"馬會賽馬實盤賠率同步完成：已開售 {live_odds_payload.get('open_races', 0)}/"
+                f"{live_odds_payload.get('total_races_queried', 0)} 場"
+            )
+        except Exception as exc:
+            print(f"馬會實盤賠率抓取略過（不影響排位分析）：{exc}")
+    else:
+        cached_odds = load_live_odds_cache()
+        if cached_odds and cached_odds.get("date") == m_date:
+            live_odds_payload = cached_odds
+
+    analyzed = enrich_meeting_with_live_odds(analyzed, live_odds_payload)
     analyzed["backtest"] = run_walkforward_backtest(results)
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -55,11 +87,12 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
     size_kb = snap_path.stat().st_size / 1024.0
     bt_ok = analyzed.get("backtest", {}).get("ok")
     bt_races = analyzed.get("backtest", {}).get("summary", {}).get("races_evaluated", 0) if bt_ok else 0
+    open_r = analyzed.get("live_odds_summary", {}).get("open_races", 0)
     print(
         f"香港賽馬靜態網頁生成完成：{output_dir}\n"
         f"  - racing_snapshot.json 大小：{size_kb:.1f} KB\n"
         f"  - 賽馬日：{analyzed.get('meeting', {}).get('date', '-')} "
-        f"{analyzed.get('meeting', {}).get('venue', '')}（共 {len(analyzed.get('races', []))} 場）\n"
+        f"{analyzed.get('meeting', {}).get('venue', '')}（共 {len(analyzed.get('races', []))} 場，實盤開售 {open_r} 場）\n"
         f"  - Walk-Forward 回測：{bt_races} 場歷史驗證已嵌入"
     )
     return analyzed
