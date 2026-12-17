@@ -847,6 +847,46 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
                     merged[key]["time"] = fx["time"]
                     merged[key]["tz"] = "HKT"
 
+    # Optional live HKJC Football GraphQL odds overlay (non-blocking fallback if HKJC unavailable)
+    hkjc_matched = 0
+    try:
+        from hkjc_odds_fetcher import (
+            HKJCFootballClient,
+            extract_hkjc_fixture_odds,
+            resolve_hkjc_team_name,
+        )
+
+        hkjc_client = HKJCFootballClient(max_pages=3, request_delay_sec=0.6)
+        hkjc_res = hkjc_client.fetch_matches()
+        if hkjc_res.get("matches"):
+            for pm in hkjc_res["matches"]:
+                lg = pm.get("league")
+                if not lg or lg not in LEAGUES:
+                    continue
+                known = known_teams_by_league.get(lg, set())
+                home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known)
+                away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known)
+                key = (lg, home, away)
+                if key not in merged:
+                    continue
+                flat_odds = extract_hkjc_fixture_odds(pm)
+                if not flat_odds:
+                    continue
+                target_fx = merged[key]
+                for field, val in flat_odds.items():
+                    if val is not None:
+                        target_fx[field] = val
+                src = str(target_fx.get("source") or "")
+                if "HKJC" not in src:
+                    target_fx["source"] = f"{src}+HKJC" if src else "HKJC"
+                hkjc_matched += 1
+        elif hkjc_res.get("errors"):
+            summary["hkjc_note"] = hkjc_res["errors"][0]
+    except Exception as exc:
+        summary["hkjc_note"] = f"HKJC GraphQL fallback: {exc}"
+
+    summary["hkjc_odds_matched"] = hkjc_matched
+
     fixtures_list = sorted(
         merged.values(),
         key=lambda x: (x.get("date", "9999-99-99"), x.get("time", ""), x.get("league", "")),
