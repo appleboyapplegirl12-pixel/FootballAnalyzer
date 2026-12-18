@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import random
 import re
 import sys
@@ -28,7 +29,7 @@ from models import analyze_full_meeting, blend_with_market_odds
 
 HKT = timezone(timedelta(hours=8))
 
-HKJC_GRAPHQL_URL = "https://info.cld.hkjc.com/graphql/base/"
+HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or "https://info.cld.hkjc.com/graphql/base/"
 HKJC_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",
