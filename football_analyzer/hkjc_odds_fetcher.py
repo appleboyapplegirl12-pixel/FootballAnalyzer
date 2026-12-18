@@ -40,7 +40,7 @@ from team_names_zh import TEAM_ZH, to_zh
 
 HKT = timezone(timedelta(hours=8))
 
-HKJC_GRAPHQL_URL = "https://info.cld.hkjc.com/graphql/base/"
+HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or "https://info.cld.hkjc.com/graphql/base/"
 HKJC_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",
