@@ -198,11 +198,23 @@
       <div id="race-pills" class="race-pills"></div>
       <div class="card" style="padding:12px 14px; margin-bottom:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:13px; font-weight:700;">📸 懶人填賠率：上載馬會 App 賽馬獨贏截圖，自動填入全場 1–14 號馬賠率</span>
+          <span style="font-size:13px; font-weight:700;">⚡ 即時馬會實盤 ／ 📸 懶人填賠率：2 秒直抓全場獨贏與位置，或上載截圖自動填入</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button id="btn-race-live-worker" type="button" class="btn btn-primary btn-sm" style="background:linear-gradient(135deg,#10b981,#0ea5e9); color:#04131c; border:none;" onclick="fetchLiveRacingOddsFromWorker()">⚡ 2秒抓馬會實盤</button>
+            <button type="button" class="btn btn-sm" onclick="toggleRaceWorkerBox()">🌐 <span id="race-worker-badge">設定 Worker</span></button>
             <input id="race-shot-input" type="file" accept="image/*" style="display:none;" onchange="handleRaceScreenshot(event)" />
-            <button id="btn-race-scan" type="button" class="btn btn-primary btn-sm" onclick="triggerRaceShotPicker()">📸 上載馬會賠率截圖</button>
+            <button id="btn-race-scan" type="button" class="btn btn-sm" onclick="triggerRaceShotPicker()">📸 上載賠率截圖</button>
             <button type="button" class="btn btn-sm" onclick="toggleRaceKeyBox()">🔑 <span id="race-key-badge">檢查 Key...</span></button>
+          </div>
+        </div>
+        <div id="race-worker-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">
+            貼上你的免費 Cloudflare Worker 網址（例如 <code>https://hkjc-odds-proxy.xxx.workers.dev</code>），與足球頁共用並只存於本機瀏覽器。
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input id="race-worker-url-input" type="url" placeholder="https://hkjc-odds-proxy.你的帳號.workers.dev" style="flex:1; min-width:220px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveRaceWorkerUrl()">💾 儲存網址</button>
+            <button type="button" class="btn btn-sm" onclick="clearRaceWorkerUrl()">🗑️ 清除</button>
           </div>
         </div>
         <div id="race-key-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
@@ -262,6 +274,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=4"></script>
+  <script src="static/app.js?v=6"></script>
 </body>
 </html>
