@@ -6,274 +6,461 @@
   <meta name="theme-color" content="#0b1120" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="HKJC Quant" />
-  <title>HKJC Racing Quant — 香港賽馬自動分析系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=11" />
-  <style>
-    .race-pills {
-      display: flex;
-      gap: 7px;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      scrollbar-width: none;
-      padding: 4px 0 12px;
-      margin-bottom: 10px;
-    }
-    .race-pills::-webkit-scrollbar { display: none; }
-    .race-pill {
-      flex: 0 0 auto;
-      padding: 8px 14px;
-      border-radius: 999px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-card);
-      color: var(--text-muted);
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .race-pill.active {
-      background: linear-gradient(135deg, #f59e0b, #10b981);
-      color: #04131c;
-      border-color: transparent;
-    }
-    .pace-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-    }
-    .pace-col {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-    }
-    .pace-col-title {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      margin-bottom: 6px;
-    }
-    .pace-horse {
-      font-size: 12px;
-      padding: 3px 6px;
-      margin-bottom: 4px;
-      background: var(--bg-elev);
-      border-radius: 5px;
-      display: flex;
-      justify-content: space-between;
-    }
-    .odds-mini {
-      width: 68px !important;
-      padding: 4px 6px !important;
-      font-size: 13px !important;
-      text-align: center;
-    }
-    .rank-badge {
-      display: inline-grid;
-      place-items: center;
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      font-weight: 800;
-      font-size: 11px;
-    }
-    .rank-1 { background: var(--gold-bg); color: var(--gold); border: 1px solid rgba(251,191,36,0.45); }
-    .rank-2 { background: var(--emerald-bg); color: var(--emerald); }
-    .rank-3 { background: var(--sky-bg); color: var(--accent); }
-    .rank-other { background: rgba(148,163,184,0.12); color: var(--text-muted); }
-    .rec-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .rec-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px;
-    }
-    .rec-card.banker { border-color: rgba(251,191,36,0.5); }
-    .rec-card.dark { border-color: rgba(16,185,129,0.45); }
-    .exotic-tabs {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-    .exotic-btn {
-      padding: 6px 12px;
-      border-radius: 8px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-input);
-      color: var(--text-muted);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .exotic-btn.active {
-      background: var(--sky-bg);
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-    .ticket-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-    .ticket-box {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      font-size: 12px;
-    }
-    .comp-badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      margin-left: 6px;
-    }
-    .comp-clear { background: var(--emerald-bg); color: var(--emerald); }
-    .comp-even { background: var(--sky-bg); color: var(--accent); }
-    .comp-open { background: var(--rose-bg); color: var(--rose); }
-    @media (max-width: 720px) {
-      .pace-grid { grid-template-columns: repeat(2, 1fr); }
-    }
-  </style>
+  <meta name="apple-mobile-web-app-title" content="FootballQuant" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
+  <link rel="stylesheet" href="static/styles.css?v=10" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-icon" style="background:linear-gradient(135deg,#f59e0b,#10b981);">🏇</div>
+      <div class="brand-icon">⚽</div>
       <div>
-        <h1>HKJC Racing Quant v2</h1>
-        <p>10 維排位評分 ＋ 步速與末段推演 ＋ Discounted Harville 全彩池引擎</p>
+        <h1>Football Quant Analyzer</h1>
+        <p>Elo ＋ Dixon-Coles Poisson ＋ ML 邏輯回歸 ＋ 可解釋規則引擎</p>
       </div>
     </div>
     <div class="topbar-actions">
-      <a href="../" class="btn btn-sm" style="text-decoration:none;">⚽ 切換足球分析</a>
-      <div id="race-status-pill" class="status-pill">正在載入賽馬排位...</div>
-      <button type="button" class="btn btn-primary btn-sm" onclick="reloadRacingSnapshot()">☁️ 重新整理</button>
+      <a href="racing/" class="btn btn-sm" style="text-decoration:none; border-color:#f59e0b; color:#fbbf24;">🏇 切換香港賽馬</a>
+      <div id="status-pill" class="status-pill">正在載入數據狀態...</div>
+      <button id="btn-refresh" class="btn btn-primary" onclick="refreshData()">
+        <span>🔄 一鍵更新數據與賽程</span>
+      </button>
     </div>
   </header>
 
   <main class="container">
     <nav class="tabs">
-      <button type="button" class="tab-btn active" data-tab="card" onclick="switchRaceTab('card')">🏇 逐場排位分析</button>
-      <button type="button" class="tab-btn" data-tab="best" onclick="switchRaceTab('best')">🔥 全日重心精選</button>
-      <button type="button" class="tab-btn" data-tab="leaders" onclick="switchRaceTab('leaders')">🏆 騎練近況榜</button>
-      <button type="button" class="tab-btn" data-tab="backtest" onclick="switchRaceTab('backtest')">📊 Walk-Forward 回測</button>
+      <button class="tab-btn active" data-tab="screener" onclick="switchTab('screener')">🎯 即將開賽篩選 (Value Screener)</button>
+      <button class="tab-btn" data-tab="analyzer" onclick="switchTab('analyzer')">🔬 自訂對戰與賠率模擬</button>
+      <button class="tab-btn" data-tab="rankings" onclick="switchTab('rankings')">🏆 球隊戰力榜 (Power Rankings)</button>
+      <button class="tab-btn" data-tab="backtest" onclick="switchTab('backtest')">📈 歷史回測實驗室 (Backtest Lab)</button>
     </nav>
 
-    <!-- TAB 1: RACE CARD -->
-    <section id="tab-card" class="tab-panel active">
+    <!-- TAB 1: SCREENER -->
+    <section id="tab-screener" class="tab-panel active">
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">賽事日期與場地</div>
-          <div id="kpi-meeting" class="kpi-value" style="font-size:19px;">-</div>
-          <div id="kpi-meeting-sub" class="kpi-sub">-</div>
+          <div class="kpi-label">已載入歷史場次</div>
+          <div id="kpi-total-matches" class="kpi-value">-</div>
+          <div id="kpi-leagues-ready" class="kpi-sub">五大／英冠甲・西乙・日澳職・歐戰及國內盃（共 16 項）</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">今期總場數</div>
-          <div id="kpi-races-n" class="kpi-value">-</div>
-          <div id="kpi-history-sub" class="kpi-sub">-</div>
+          <div class="kpi-label">即將開賽場次</div>
+          <div id="kpi-fixtures" class="kpi-value">-</div>
+          <div class="kpi-sub">自動整合 football-data ＋ ESPN</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">全日最穩重心</div>
-          <div id="kpi-top-banker" class="kpi-value text-gold" style="font-size:19px;">-</div>
-          <div id="kpi-top-banker-sub" class="kpi-sub">-</div>
+          <div class="kpi-label">正期望值 (EV &gt; 0%) 訊號</div>
+          <div id="kpi-value-bets" class="kpi-value text-pos">-</div>
+          <div class="kpi-sub">按目前篩選結果計算</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">本場步速預測</div>
-          <div id="kpi-race-pace" class="kpi-value" style="font-size:19px;">-</div>
-          <div id="kpi-race-pace-sub" class="kpi-sub">-</div>
+          <div class="kpi-label">最高價值賽事 EV</div>
+          <div id="kpi-best-ev" class="kpi-value text-gold">-</div>
+          <div id="kpi-best-match" class="kpi-sub">-</div>
         </div>
       </div>
 
-      <div id="race-pills" class="race-pills"></div>
-      <div class="card" style="padding:12px 14px; margin-bottom:14px;">
+      <div class="card" style="padding:11px 14px; margin-bottom:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:13px; font-weight:700;">⚡ 即時馬會實盤 ／ 📸 懶人填賠率：2 秒直抓全場獨贏與位置，或上載截圖自動填入</span>
+          <span style="font-size:13px; font-weight:700;">⚡ 馬會實盤直連：2 秒即時抓取最新主客和／大小球／讓球／角球賠率並重算風控 EV</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button id="btn-race-live-worker" type="button" class="btn btn-primary btn-sm" style="background:linear-gradient(135deg,#10b981,#0ea5e9); color:#04131c; border:none;" onclick="fetchLiveRacingOddsFromWorker()">⚡ 2秒抓馬會實盤</button>
-            <button type="button" class="btn btn-sm" onclick="toggleRaceWorkerBox()">🌐 <span id="race-worker-badge">設定 Worker</span></button>
-            <input id="race-shot-input" type="file" accept="image/*" style="display:none;" onchange="handleRaceScreenshot(event)" />
-            <button id="btn-race-scan" type="button" class="btn btn-sm" onclick="triggerRaceShotPicker()">📸 上載賠率截圖</button>
-            <button type="button" class="btn btn-sm" onclick="toggleRaceKeyBox()">🔑 <span id="race-key-badge">檢查 Key...</span></button>
+            <button id="btn-fb-live-worker" type="button" class="btn btn-primary btn-sm" style="background:linear-gradient(135deg,#10b981,#0ea5e9); color:#04131c; border:none;" onclick="fetchLiveFootballOddsFromWorker()">⚡ 2秒抓馬會實盤</button>
+            <button type="button" class="btn btn-sm" onclick="toggleFbWorkerBox()">🌐 <span id="fb-worker-badge">設定 Worker</span></button>
           </div>
         </div>
-        <div id="race-worker-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+        <div id="fb-worker-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
           <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">
-            貼上你的免費 Cloudflare Worker 網址（例如 <code>https://hkjc-odds-proxy.xxx.workers.dev</code>），與足球頁共用並只存於本機瀏覽器。
+            貼上你的免費 Cloudflare Worker 網址（例如 <code>https://hkjc-odds-proxy.xxx.workers.dev</code>），與賽馬頁共用並只存於本機瀏覽器。
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input id="race-worker-url-input" type="url" placeholder="https://hkjc-odds-proxy.你的帳號.workers.dev" style="flex:1; min-width:220px;" />
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveRaceWorkerUrl()">💾 儲存網址</button>
-            <button type="button" class="btn btn-sm" onclick="clearRaceWorkerUrl()">🗑️ 清除</button>
+            <input id="fb-worker-url-input" type="url" placeholder="https://hkjc-odds-proxy.你的帳號.workers.dev" style="flex:1; min-width:220px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveFbWorkerUrl()">💾 儲存網址</button>
+            <button type="button" class="btn btn-sm" onclick="clearFbWorkerUrl()">🗑️ 清除</button>
           </div>
         </div>
-        <div id="race-key-box" style="display:none; margin-top:10px; padding:10px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
-          <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">
-            與足球頁共用同一個本機 OpenRouter 免費 Key（<a href="https://openrouter.ai/keys" target="_blank" style="color:var(--accent);">openrouter.ai/keys</a>，只存於你手機瀏覽器）。
+        <div id="fb-worker-bar" style="display:none; margin-top:10px; padding:8px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="field">
+          <label>聯賽</label>
+          <select id="filter-league" onchange="loadFixtures()">
+            <option value="ALL">全部賽事 (16項)</option>
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="field">
+          <label>開波日期 (HKT)</label>
+          <select id="filter-date" onchange="loadFixtures()">
+            <option value="ALL">全部賽程</option>
+            <option value="24H">未來 24 小時（今晚／聽朝）</option>
+            <option value="TODAY">今日賽事</option>
+            <option value="TOMORROW">明日賽事</option>
+            <option value="3D">未來 3 日</option>
+            <option value="7D">未來 7 日</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>最低期望值 (EV %)</label>
+          <select id="filter-min-ev" onchange="loadFixtures()">
+            <option value="-100">全部顯示</option>
+            <option value="0">僅正期望值 (&gt; 0%)</option>
+            <option value="3">EV ≥ +3%</option>
+            <option value="6">EV ≥ +6% (穩膽標準)</option>
+            <option value="8">EV ≥ +8%</option>
+          </select>
+        </div>
+        <div class="field" style="min-width:82px; width:88px;">
+          <label>和局下限</label>
+          <input id="filter-draw-min" type="number" step="0.10" min="1.50" max="6.00" value="2.60" onchange="loadFixtures()" />
+        </div>
+        <div class="field" style="min-width:82px; width:88px;">
+          <label>和局上限</label>
+          <input id="filter-draw-max" type="number" step="0.10" min="2.50" max="15.00" value="4.50" onchange="loadFixtures()" />
+        </div>
+        <div class="field" style="flex:1; min-width:160px;">
+          <label>搜尋球隊</label>
+          <input id="filter-search" type="text" placeholder="輸入中／英文隊名 (e.g. 阿仙奴, 皇馬, 神戶)..." oninput="debouncedFixtures()" />
+        </div>
+        <label class="field checkbox-field">
+          <input id="filter-only-odds" type="checkbox" onchange="loadFixtures()" />
+          <span>僅顯示有莊家賠率</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-exclude-high-vol" type="checkbox" onchange="loadFixtures()" />
+          <span>過濾高賠和局／極端EV警示</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-parlay-only" type="checkbox" onchange="loadFixtures()" />
+          <span>🛡️ 僅過關穩膽（勝率≥55%·EV≥+6%）</span>
+        </label>
+      </div>
+
+      <div id="fixtures-container" class="fixture-grid">
+        <div class="empty-state">正在載入賽程分析...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CUSTOM MATCHUP ANALYZER -->
+    <section id="tab-analyzer" class="tab-panel">
+      <div class="card">
+        <div class="card-title" style="flex-wrap:wrap; gap:8px;">
+          <span>選擇對戰組合與即時賠率（可手動輸入，或直接上載馬會 App 截圖自動填入）</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="screenshot-input" type="file" accept="image/*" style="display:none;" onchange="handleScreenshotUpload(event)" />
+            <button id="btn-scan-shot" type="button" class="btn btn-primary btn-sm" onclick="triggerScreenshotPicker()">📸 上載馬會截圖自動填表</button>
+            <button type="button" class="btn btn-sm" onclick="toggleApiKeyBox()">🔑 <span id="or-key-badge">設定免費 Key</span></button>
+          </div>
+        </div>
+        <div id="or-key-box" style="display:none; margin-bottom:14px; padding:12px; background:var(--bg-input); border:1px solid var(--border); border-radius:8px;">
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
+            請於 <a href="https://openrouter.ai/keys" target="_blank" style="color:var(--accent);">openrouter.ai/keys</a> 免費建立 API Key（香港免 VPN、用 Google 帳號免費註冊免信用卡）。Key 只儲存於你本機瀏覽器，絕不上傳。
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input id="race-api-key-input" type="password" placeholder="貼上 sk-or-v1-..." style="flex:1; min-width:200px;" />
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveRaceApiKey()">💾 儲存於本機</button>
-            <button type="button" class="btn btn-sm" onclick="clearRaceApiKey()">🗑️ 清除</button>
+            <input id="or-api-key-input" type="password" placeholder="貼上 sk-or-v1-..." style="flex:1; min-width:200px;" />
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveOpenRouterKey()">💾 儲存於本機</button>
+            <button type="button" class="btn btn-sm" onclick="clearOpenRouterKey()">🗑️ 清除</button>
           </div>
         </div>
-        <div id="race-scan-bar" style="display:none; margin-top:10px; padding:8px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
+        <div id="scan-status-bar" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:8px; font-size:12px; background:var(--sky-bg); color:var(--accent);"></div>
+        <div class="filter-bar" style="margin-bottom:0; border:none; padding:0; background:transparent;">
+          <div class="field">
+            <label>聯賽</label>
+            <select id="an-league" onchange="loadAnalyzerTeams()">
+              <optgroup label="歐洲主流聯賽">
+                <option value="E0">英超 (E0)</option>
+                <option value="SP1">西甲 (SP1)</option>
+                <option value="I1">意甲 (I1)</option>
+                <option value="D1">德甲 (D1)</option>
+                <option value="E1">英冠 (E1)</option>
+                <option value="E2">英甲 (E2)</option>
+                <option value="SP2">西乙 (SP2)</option>
+              </optgroup>
+              <optgroup label="亞太聯賽">
+                <option value="J1">日職 (J1)</option>
+                <option value="AUS">澳職 (AUS)</option>
+              </optgroup>
+              <optgroup label="歐洲及國內盃賽">
+                <option value="UCL">歐聯 (UCL)</option>
+                <option value="UEL">歐霸 (UEL)</option>
+                <option value="FA">英足總盃 (FA)</option>
+                <option value="EFL">英聯盃 (EFL)</option>
+                <option value="CDR">西班牙盃 (CDR)</option>
+                <option value="DFB">德國盃 (DFB)</option>
+                <option value="COPPA">意大利盃 (COPPA)</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label>主隊 (Home)</label>
+            <select id="an-home"></select>
+          </div>
+          <div class="field" style="min-width:44px;">
+            <label>&nbsp;</label>
+            <button type="button" class="btn" title="對調主客" onclick="swapTeams()">⇄</button>
+          </div>
+          <div class="field" style="min-width:170px;">
+            <label>客隊 (Away)</label>
+            <select id="an-away"></select>
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>主勝賠率</label>
+            <input id="an-odd-h" type="number" step="0.01" min="1.01" placeholder="2.10" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>和局賠率</label>
+            <input id="an-odd-d" type="number" step="0.01" min="1.01" placeholder="3.40" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>客勝賠率</label>
+            <input id="an-odd-a" type="number" step="0.01" min="1.01" placeholder="3.30" />
+          </div>
+          <div class="field" style="min-width:110px;">
+            <label>大小球盤口線</label>
+            <select id="an-ou-line">
+              <option value="1.5">1.5 球</option>
+              <option value="1.75">1.5/2 球</option>
+              <option value="2.0">2 球 (走盤)</option>
+              <option value="2.25">2/2.5 球</option>
+              <option value="2.5" selected>2.5 球 (預設)</option>
+              <option value="2.75">2.5/3 球</option>
+              <option value="3.0">3 球 (走盤)</option>
+              <option value="3.25">3/3.5 球</option>
+              <option value="3.5">3.5 球</option>
+              <option value="3.75">3.5/4 球</option>
+              <option value="4.0">4 球 (走盤)</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>大球賠率</label>
+            <input id="an-odd-o25" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>細球賠率</label>
+            <input id="an-odd-u25" type="number" step="0.01" min="1.01" placeholder="1.95" />
+          </div>
+          <div class="field" style="min-width:145px;">
+            <label>主隊讓球盤 (AH)</label>
+            <select id="an-ah-line">
+              <option value="AUTO">自動推薦盤口</option>
+              <option value="-2.0">讓兩球 (-2)</option>
+              <option value="-1.75">讓球半/二 (-1.75)</option>
+              <option value="-1.5">讓球半 (-1.5)</option>
+              <option value="-1.25">讓一/球半 (-1.25)</option>
+              <option value="-1.0">讓一球 (-1)</option>
+              <option value="-0.75">讓半/一 (-0.75)</option>
+              <option value="-0.5">讓半球 (-0.5)</option>
+              <option value="-0.25">讓平/半 (-0.25)</option>
+              <option value="0.0">平手 (0)</option>
+              <option value="0.25">受讓平/半 (+0.25)</option>
+              <option value="0.5">受讓半球 (+0.5)</option>
+              <option value="0.75">受讓半/一 (+0.75)</option>
+              <option value="1.0">受讓一球 (+1)</option>
+              <option value="1.25">受讓一/球半 (+1.25)</option>
+              <option value="1.5">受讓球半 (+1.5)</option>
+              <option value="1.75">受讓球半/二 (+1.75)</option>
+              <option value="2.0">受讓兩球 (+2)</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:95px;">
+            <label>主讓球賠率</label>
+            <input id="an-odd-ahh" type="number" step="0.01" min="1.01" placeholder="1.90" />
+          </div>
+          <div class="field" style="min-width:85px; width:95px;">
+            <label>客受讓賠率</label>
+            <input id="an-odd-aha" type="number" step="0.01" min="1.01" placeholder="1.92" />
+          </div>
+          <div class="field" style="min-width:125px;">
+            <label>角球盤口 (歐陸聯賽/盃)</label>
+            <select id="an-corner-line">
+              <option value="AUTO">自動推薦線</option>
+              <option value="7.5">7.5 角</option>
+              <option value="8.5">8.5 角</option>
+              <option value="9.0">9 角 (走盤)</option>
+              <option value="9.5">9.5 角</option>
+              <option value="10.0">10 角 (走盤)</option>
+              <option value="10.5">10.5 角</option>
+              <option value="11.0">11 角 (走盤)</option>
+              <option value="11.5">11.5 角</option>
+              <option value="12.5">12.5 角</option>
+              <option value="13.5">13.5 角</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>大角賠率</label>
+            <input id="an-odd-co" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
+          <div class="field" style="min-width:85px; width:92px;">
+            <label>細角賠率</label>
+            <input id="an-odd-cu" type="number" step="0.01" min="1.01" placeholder="1.90" />
+          </div>
+          <div class="field" style="min-width:110px;">
+            <label>&nbsp;</label>
+            <button type="button" class="btn btn-primary" onclick="runMatchAnalysis()">⚡ 即時分析</button>
+          </div>
+        </div>
       </div>
-      <div id="race-detail-container">
-        <div class="card empty-state">正在載入最新賽馬日排位分析...</div>
+
+      <div id="analyzer-output">
+        <div class="card empty-state">請選擇主客隊並按下「即時分析」，或喺「即將開賽篩選」點擊任何一場比賽深入分析。</div>
       </div>
     </section>
 
-    <!-- TAB 2: DAY'S BEST BETS -->
-    <section id="tab-best" class="tab-panel">
-      <div id="best-bets-container" class="fixture-grid">
-        <div class="card empty-state">載入中...</div>
+    <!-- TAB 3: TEAM POWER RANKINGS -->
+    <section id="tab-rankings" class="tab-panel">
+      <div class="filter-bar">
+        <div class="field">
+          <label>選擇聯賽</label>
+          <select id="rank-league" onchange="loadRankings()">
+            <optgroup label="歐洲主流聯賽">
+              <option value="E0">英超 (Premier League)</option>
+              <option value="SP1">西甲 (La Liga)</option>
+              <option value="I1">意甲 (Serie A)</option>
+              <option value="D1">德甲 (Bundesliga)</option>
+              <option value="E1">英冠 (Championship)</option>
+              <option value="E2">英甲 (League One)</option>
+              <option value="SP2">西乙 (La Liga 2)</option>
+            </optgroup>
+            <optgroup label="亞太聯賽">
+              <option value="J1">日職 (J1 League)</option>
+              <option value="AUS">澳職 (A-League)</option>
+            </optgroup>
+            <optgroup label="歐洲及國內盃賽">
+              <option value="UCL">歐聯 (Champions League)</option>
+              <option value="UEL">歐霸 (Europa League)</option>
+              <option value="FA">英足總盃 (FA Cup)</option>
+              <option value="EFL">英聯盃 (EFL Cup)</option>
+              <option value="CDR">西班牙盃 (Copa del Rey)</option>
+              <option value="DFB">德國盃 (DFB-Pokal)</option>
+              <option value="COPPA">意大利盃 (Coppa Italia)</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="text-muted" style="font-size:12px; padding-bottom:6px;">
+          提示：點擊欄位標題可排序；防守指數越低代表防守越穩固。點擊球隊可快速載入至對戰分析器。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table id="rankings-table">
+            <thead>
+              <tr>
+                <th onclick="sortRankings('rank')">#</th>
+                <th onclick="sortRankings('team')">球隊</th>
+                <th onclick="sortRankings('elo')">Elo 戰力 ▾</th>
+                <th onclick="sortRankings('attack')">進攻指數</th>
+                <th onclick="sortRankings('defense')">防守指數</th>
+                <th>近 5 場走勢</th>
+                <th onclick="sortRankings('ppg5')">近5場均分</th>
+                <th onclick="sortRankings('gf5')">均入/失</th>
+                <th onclick="sortRankings('sot_ratio5')">射正佔比</th>
+                <th onclick="sortRankings('home_ppg')">主場均分</th>
+                <th onclick="sortRankings('away_ppg')">客場均分</th>
+                <th onclick="sortRankings('o25_rate10')">近10大2.5%</th>
+                <th onclick="sortRankings('btts_rate10')">近10雙進%</th>
+                <th onclick="sortRankings('cf5')">近5角(博/失)</th>
+                <th onclick="sortRankings('co95_rate10')">近10大9.5角%</th>
+              </tr>
+            </thead>
+            <tbody id="rankings-tbody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 3: JOCKEY & TRAINER LEADERBOARDS -->
-    <section id="tab-leaders" class="tab-panel">
-      <div class="two-col">
-        <div class="card">
-          <div id="jockey-board-title" class="card-title">🏇 騎師近期賽日戰績榜</div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>#</th><th>騎師</th><th>出賽</th><th>勝出</th><th>上名(前3)</th><th>勝率</th><th>上名率</th></tr></thead>
-              <tbody id="jockey-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card">
-          <div id="trainer-board-title" class="card-title">📋 練馬師近期賽日戰績榜</div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>#</th><th>練馬師</th><th>出賽</th><th>勝出</th><th>上名(前3)</th><th>勝率</th><th>上名率</th></tr></thead>
-              <tbody id="trainer-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: WALK-FORWARD BACKTEST -->
+    <!-- TAB 4: BACKTEST LAB -->
     <section id="tab-backtest" class="tab-panel">
-      <div id="backtest-container">
-        <div class="card empty-state">正在載入 Walk-Forward 歷史回測報告...</div>
+      <div class="filter-bar">
+        <div class="field">
+          <label>回測聯賽</label>
+          <select id="bt-league" onchange="updateBacktestSeasons()">
+            <option value="E0">英超 (E0)</option>
+            <option value="SP1">西甲 (SP1)</option>
+            <option value="I1">意甲 (I1)</option>
+            <option value="D1">德甲 (D1)</option>
+            <option value="E1">英冠 (E1)</option>
+            <option value="E2">英甲 (E2)</option>
+            <option value="SP2">西乙 (SP2)</option>
+            <option value="J1">日職 (J1)</option>
+            <option value="AUS">澳職 (AUS)</option>
+            <option value="UCL">歐聯 (UCL)</option>
+            <option value="UEL">歐霸 (UEL)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>賽季範圍</label>
+          <select id="bt-season">
+            <option value="ALL">全部已載入賽季</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>回測盤口</label>
+          <select id="bt-market">
+            <option value="1X2">1X2 勝平負</option>
+            <option value="AH">亞洲讓球盤 (AH)</option>
+            <option value="OU25">大小球 2.5</option>
+            <option value="ALL">全盤口混合 (1X2/AH/大小)</option>
+          </select>
+        </div>
+        <div class="field" style="min-width:105px; width:110px;">
+          <label>最低 EV (%)</label>
+          <input id="bt-min-ev" type="number" step="1" min="0" max="40" value="4" />
+        </div>
+        <div class="field" style="min-width:90px; width:95px;">
+          <label>最低賠率</label>
+          <input id="bt-min-odds" type="number" step="0.05" min="1.05" value="1.45" />
+        </div>
+        <div class="field" style="min-width:90px; width:95px;">
+          <label>最高賠率</label>
+          <input id="bt-max-odds" type="number" step="0.1" min="1.2" value="4.20" />
+        </div>
+        <div class="field">
+          <label>注碼策略</label>
+          <select id="bt-staking">
+            <option value="flat">固定注碼 (1 unit / 場)</option>
+            <option value="kelly">1/4 凱利公式 (複利)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <button id="btn-run-bt" class="btn btn-primary" onclick="runBacktest()">🚀 執行 Walk-Forward 回測</button>
+        </div>
+      </div>
+
+      <div id="backtest-output">
+        <div class="card empty-state">
+          設定參數後點擊「執行 Walk-Forward 回測」。系統會嚴格按時間順序逐場推演（零未來數據洩漏），並用歷史真實莊家賠率計算 ROI、最大回撤、Brier Score 校準度與資金曲線。
+        </div>
       </div>
     </section>
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=6"></script>
+  <script src="static/app.js?v=15"></script>
 </body>
 </html>
