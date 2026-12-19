@@ -1,0 +1,114 @@
+name: Football Pre-Kickoff Lineup & Odds Updater
+
+on:
+  schedule:
+    # 每 30 分鐘檢查一次未來 90 分鐘內開波之賽事正選名單與最新馬會賠率
+    # 涵蓋亞太日職／澳職（UTC 04:00–13:00）及歐洲五大聯賽／歐聯／盃賽（UTC 11:00–03:00）
+    - cron: "*/30 4-23 * * *"
+    - cron: "0,30 0-3 * * *"
+
+  workflow_dispatch:
+    inputs:
+      window_minutes:
+        description: "開波前正選掃描視窗（分鐘，預設 90）"
+        required: false
+        default: "90"
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "quant-pages"
+  cancel-in-progress: false
+
+jobs:
+  lineup-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      changed: ${{ steps.lineup.outputs.changed }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install lightweight dependencies
+        run: pip install requests
+
+      - name: Fetch Pre-Kickoff Lineups & Recompute Post-Lineup EV
+        id: lineup
+        env:
+          HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
+          WINDOW_MINUTES: ${{ inputs.window_minutes || '90' }}
+        run: |
+          LIVE_SNAP_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/snapshot.json"
+          python football_analyzer/lineup_updater.py \
+            --live-url "${LIVE_SNAP_URL}" \
+            --snapshot football_analyzer/dist/data/snapshot.json \
+            --output football_analyzer/dist/data/snapshot.json \
+            --window-minutes "${WINDOW_MINUTES}"
+
+      - name: Prepare Unified Pages Bundle (Only When Changed)
+        if: steps.lineup.outputs.changed == 'true'
+        run: |
+          mkdir -p football_analyzer/dist/static football_analyzer/dist/data
+          cp football_analyzer/static/index.html football_analyzer/dist/index.html
+          cp football_analyzer/static/styles.css football_analyzer/dist/static/styles.css
+          cp football_analyzer/static/app.js football_analyzer/dist/static/app.js
+          touch football_analyzer/dist/.nojekyll
+          BASE_PAGES_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          curl -fsSL "${BASE_PAGES_URL}/manifest.json" -o football_analyzer/dist/manifest.json || true
+          curl -fsSL "${BASE_PAGES_URL}/icon.svg" -o football_analyzer/dist/icon.svg || true
+
+          # Preserve live /racing/ dashboard & racing_snapshot.json so racing never breaks
+          mkdir -p football_analyzer/dist/racing/static football_analyzer/dist/racing/data
+          cp racing_analyzer/static/index.html football_analyzer/dist/racing/index.html
+          cp racing_analyzer/static/app.js football_analyzer/dist/racing/static/app.js
+          cp football_analyzer/static/styles.css football_analyzer/dist/racing/static/styles.css
+          LIVE_RACE_URL="${BASE_PAGES_URL}/racing/data/racing_snapshot.json?t=$(date +%s)"
+          curl -fsSL "${LIVE_RACE_URL}" -o football_analyzer/dist/racing/data/racing_snapshot.json || true
+
+      - name: Commit Updated Snapshot Only If Diff Exists
+        if: steps.lineup.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f football_analyzer/dist/data/snapshot.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(lineup): update post-lineup snapshot & EV [skip ci]"
+            git pull --rebase origin main || true
+            git push
+          else
+            echo "Snapshot file diff is empty; skipping commit."
+          fi
+
+      - name: Configure GitHub Pages
+        if: steps.lineup.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Updated GitHub Pages Artifact
+        if: steps.lineup.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: football_analyzer/dist
+
+  deploy-pages:
+    needs: lineup-update
+    if: needs.lineup-update.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Updated Lineup Snapshot to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

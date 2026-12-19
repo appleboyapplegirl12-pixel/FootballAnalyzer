@@ -55,10 +55,14 @@ jobs:
           pip install lxml
 
       - name: Build Football Dashboard (/)
+        env:
+          HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
         run: python football_analyzer/build_static_site.py --refresh --output football_analyzer/dist
 
       - name: Build HKJC Horse Racing Dashboard (/racing/)
         continue-on-error: true
+        env:
+          HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
         run: python racing_analyzer/build_static_site.py --refresh --max-meetings 16 --output football_analyzer/dist/racing
 
       - name: Configure GitHub Pages
