@@ -104,8 +104,16 @@ async function detectAndInitMode(bustCache = false) {
     }
   }
 
-  // Always bypass stale mobile cache when loading GitHub Pages static snapshot
-  const resp = await fetch(`data/snapshot.json?t=${Date.now()}`, { cache: "no-store" });
+  // Multi-layer cache bypass (unique query string + reload mode + no-cache headers)
+  // ensures mobile Safari/PWA & GitHub Pages CDN always serve fresh post-lineup snapshots
+  const cacheBust = `t=${Date.now()}&r=${Math.random().toString(36).slice(2, 8)}`;
+  const resp = await fetch(`data/snapshot.json?${cacheBust}`, {
+    cache: bustCache ? "reload" : "no-store",
+    headers: {
+      "Cache-Control": "no-cache, no-store, max-age=0",
+      Pragma: "no-cache",
+    },
+  });
   if (!resp.ok) {
     throw new Error("無法載入雲端數據快照 (data/snapshot.json)");
   }
@@ -1122,7 +1130,10 @@ async function loadStatus(bustCache = false) {
 
     const pill = document.getElementById("status-pill");
     if (STATIC_SNAPSHOT) {
-      pill.textContent = `☁️ 雲端更新：${data.updated_at || "-"}`;
+      const luCnt = Number(STATIC_SNAPSHOT.lineup_confirmed_count || 0);
+      const luTs = STATIC_SNAPSHOT.lineup_updated_at_hkt;
+      const luNote = luCnt > 0 ? ` · 正選 ${luCnt} 場 (${(luTs || "").slice(11, 16) || "已更"})` : "";
+      pill.textContent = `☁️ 雲端：${data.updated_at || "-"}${luNote}`;
     } else if (data.updated_at) {
       pill.textContent = `最後更新：${data.updated_at}`;
     } else {
@@ -1146,7 +1157,9 @@ async function refreshData() {
       await loadStatus(true);
       await loadFixtures();
       RANKINGS_DATA = [];
-      showToast("已重新讀取最新雲端數據快照！（每日由 GitHub Actions 自動更新）");
+      const ts = STATIC_SNAPSHOT?.generated_at_hkt || APP_STATUS?.updated_at || "-";
+      const luCnt = Number(STATIC_SNAPSHOT?.lineup_confirmed_count || 0);
+      showToast(`✅ 已繞過快取讀取最新快照（${ts}${luCnt > 0 ? `｜已出正選 ${luCnt} 場` : ""}）`, 4000);
     } finally {
       btn.disabled = false;
       btn.innerHTML = `<span>☁️ 重新整理雲端快照</span>`;
@@ -1287,6 +1300,7 @@ async function loadFixtures() {
   const onlyOdds = document.getElementById("filter-only-odds").checked;
   const parlayOnly = document.getElementById("filter-parlay-only")?.checked || false;
   const excludeHighVol = document.getElementById("filter-exclude-high-vol")?.checked || false;
+  const lineupConfirmedOnly = document.getElementById("filter-lineup-confirmed")?.checked || false;
   const riskCfg = getRiskSettingsJS();
   const drawMin = riskCfg.draw_odds_min;
   const drawMax = riskCfg.draw_odds_max;
@@ -1313,6 +1327,7 @@ async function loadFixtures() {
           return false;
         }
         if (onlyOdds && !(item.odds?.H && item.odds?.D && item.odds?.A)) return false;
+        if (lineupConfirmedOnly && item.lineup_meta?.status !== "LINEUP_CONFIRMED") return false;
         const bv = an.best_value_bet;
         const isParlayAnchor = an.is_parlay_anchor !== undefined
           ? Boolean(an.is_parlay_anchor)
@@ -1371,6 +1386,90 @@ async function loadFixtures() {
   } catch (e) {
     container.innerHTML = `<div class="empty-state">載入賽程失敗：${esc(e.message)}</div>`;
   }
+}
+
+function renderLineupSection(item) {
+  const lm = item.lineup_meta;
+  if (!lm || !lm.status) return "";
+
+  const st = lm.status;
+  const updTime = lm.updated_at_hkt ? String(lm.updated_at_hkt) : "";
+  const shortTime = updTime.length >= 16 ? updTime.slice(11) : updTime;
+
+  let badgeHtml = `<span class="tag tag-slate">📋 賽前初版</span>`;
+  if (st === "LINEUP_CONFIRMED") {
+    const formStr = lm.home_formation || lm.away_formation
+      ? ` ${esc(lm.home_formation || "11人")} vs ${esc(lm.away_formation || "11人")}`
+      : "";
+    badgeHtml = `<span class="tag tag-emerald">✅ 已確認正選${formStr}</span>`;
+  } else if (st === "LINEUP_UNCONFIRMED") {
+    badgeHtml = `<span class="tag tag-amber">⏳ 正選未確認 (LINEUP_UNCONFIRMED · 沿用初版)</span>`;
+  }
+
+  let diffHtml = "";
+  if (st === "LINEUP_CONFIRMED" && lm.pre_lineup && lm.post_lineup && lm.diff) {
+    const preP = lm.pre_lineup.probs || {};
+    const postP = lm.post_lineup.probs || {};
+    const d = lm.diff;
+    const fmtDelta = (v) => {
+      if (v === null || v === undefined || Math.abs(v) < 0.0005) return "0.0%";
+      return `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
+    };
+    const hPre = Math.round((preP.H || 0) * 100);
+    const hPost = Math.round((postP.H || 0) * 100);
+    const dPre = Math.round((preP.D || 0) * 100);
+    const dPost = Math.round((postP.D || 0) * 100);
+    const aPre = Math.round((preP.A || 0) * 100);
+    const aPost = Math.round((postP.A || 0) * 100);
+
+    const evLine =
+      d.post_ev !== null && d.post_ev !== undefined
+        ? `EV ${d.pre_ev !== null && d.pre_ev !== undefined ? signedPct(d.pre_ev, 1) : "無"} → <b class="text-gold">${signedPct(d.post_ev, 1)}</b>${d.best_ev_delta !== null && d.best_ev_delta !== undefined ? ` (${fmtDelta(d.best_ev_delta)})` : ""}`
+        : `EV：正選後暫無正期望值`;
+
+    let anchorShift = "";
+    if (d.anchor_changed) {
+      anchorShift = d.post_anchor
+        ? ` <span class="tag tag-emerald">🛡️ 升級過關穩膽</span>`
+        : ` <span class="tag tag-rose">⚠️ 移出過關穩膽</span>`;
+    }
+
+    const startersHtml =
+      (lm.home_starters?.length || lm.away_starters?.length)
+        ? `<details class="lineup-details">
+             <summary>檢視雙隊正選 11 人名單</summary>
+             <div class="lineup-xi-grid">
+               <div><b>主隊 (${esc(lm.home_formation || "11人")})：</b>${esc((lm.home_starters || []).join("、"))}</div>
+               <div><b>客隊 (${esc(lm.away_formation || "11人")})：</b>${esc((lm.away_starters || []).join("、"))}</div>
+             </div>
+           </details>`
+        : "";
+
+    diffHtml = `
+      <div class="lineup-diff-box">
+        <div class="lineup-diff-row">
+          <span>機率對比：主 <b>${hPre}%→${hPost}%</b> (${fmtDelta(d.prob_h_delta)}) · 和 ${dPre}%→${dPost}% · 客 <b>${aPre}%→${aPost}%</b> (${fmtDelta(d.prob_a_delta)})</span>
+        </div>
+        <div class="lineup-diff-row">
+          <span>${evLine}${anchorShift}</span>
+        </div>
+        ${startersHtml}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="lineup-strip">
+      <div class="lineup-head">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          ${badgeHtml}
+          ${lm.summary_zh && st === "LINEUP_CONFIRMED" ? `<span class="text-muted" style="font-size:11px;">${esc(lm.summary_zh)}</span>` : ""}
+        </div>
+        ${shortTime ? `<span class="text-muted" style="font-size:10.5px;">更新 ${esc(shortTime)}</span>` : ""}
+      </div>
+      ${diffHtml}
+    </div>
+  `;
 }
 
 function renderFixtureCard(item, idx) {
@@ -1513,6 +1612,8 @@ function renderFixtureCard(item, idx) {
 
       ${bannerHtml}
 
+      ${renderLineupSection(item)}
+
       <div class="tags-row">${tagsHtml}</div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
@@ -1534,7 +1635,15 @@ async function openFixtureByIdx(idx) {
   document.getElementById("an-odd-d").value = item.odds?.D || "";
   document.getElementById("an-odd-a").value = item.odds?.A || "";
   const ouSel = document.getElementById("an-ou-line");
-  if (ouSel) ouSel.value = "2.5";
+  if (ouSel) {
+    const oln = item.odds?.OU_LINE;
+    if (oln !== null && oln !== undefined) {
+      const matchOpt = Array.from(ouSel.options).find((o) => Math.abs(Number(o.value) - Number(oln)) < 0.01);
+      ouSel.value = matchOpt ? matchOpt.value : "2.5";
+    } else {
+      ouSel.value = "2.5";
+    }
+  }
   document.getElementById("an-odd-o25").value = item.odds?.O25 || "";
   document.getElementById("an-odd-u25").value = item.odds?.U25 || "";
   const ahSel = document.getElementById("an-ah-line");
@@ -1550,11 +1659,19 @@ async function openFixtureByIdx(idx) {
   document.getElementById("an-odd-ahh").value = item.odds?.AHH || "";
   document.getElementById("an-odd-aha").value = item.odds?.AHA || "";
   const cSel = document.getElementById("an-corner-line");
-  if (cSel) cSel.value = "AUTO";
+  if (cSel) {
+    const cln = item.odds?.CORNER_LINE;
+    if (cln !== null && cln !== undefined) {
+      const matchOpt = Array.from(cSel.options).find((o) => Math.abs(Number(o.value) - Number(cln)) < 0.01);
+      cSel.value = matchOpt ? matchOpt.value : "AUTO";
+    } else {
+      cSel.value = "AUTO";
+    }
+  }
   const cO = document.getElementById("an-odd-co");
   const cU = document.getElementById("an-odd-cu");
-  if (cO) cO.value = "";
-  if (cU) cU.value = "";
+  if (cO) cO.value = item.odds?.CO || "";
+  if (cU) cU.value = item.odds?.CU || "";
   await runMatchAnalysis();
 }
 
@@ -2749,8 +2866,355 @@ async function handleScreenshotUpload(ev) {
   }
 }
 
+/* ---------------- Cloudflare Worker Live HKJC Football Odds (HAD / HIL / HDC / CHL) ---------------- */
+const HKJC_WORKER_STORAGE = "hkjc_worker_proxy_url";
+const HKJC_FB_POOL_BATCHES = [
+  ["HAD", "EHA"],
+  ["HIL", "EHL"],
+  ["HDC", "EDC"],
+  ["CHL", "ECH"],
+];
+const HKJC_FB_MATCH_LIST_QUERY =
+  "query matchList($startIndex: Int, $endIndex: Int,$startDate: String, $endDate: String, " +
+  "$matchIds: [String], $tournIds: [String], $fbOddsTypes: [FBOddsType]!, $fbOddsTypesM: [FBOddsType]!, " +
+  "$inplayOnly: Boolean, $featuredMatchesOnly: Boolean, $frontEndIds: [String], " +
+  "$earlySettlementOnly: Boolean, $showAllMatch: Boolean) { " +
+  "matches(startIndex: $startIndex,endIndex: $endIndex, startDate: $startDate, endDate: $endDate, " +
+  "matchIds: $matchIds, tournIds: $tournIds, fbOddsTypes: $fbOddsTypesM, inplayOnly: $inplayOnly, " +
+  "featuredMatchesOnly: $featuredMatchesOnly, frontEndIds: $frontEndIds, " +
+  "earlySettlementOnly: $earlySettlementOnly, showAllMatch: $showAllMatch) { " +
+  "id frontEndId matchDate kickOffTime status updateAt sequence esIndicatorEnabled " +
+  "homeTeam { id name_en name_ch } awayTeam { id name_en name_ch } " +
+  "tournament { id frontEndId nameProfileId isInteractiveServiceAvailable code name_en name_ch } " +
+  "isInteractiveServiceAvailable inplayDelay venue { code name_en name_ch } " +
+  "tvChannels { code name_en name_ch } liveEvents { id code } " +
+  "featureStartTime featureMatchSequence " +
+  "poolInfo { normalPools inplayPools sellingPools ntsInfo entInfo definedPools " +
+  "ngsInfo { str name_en name_ch instNo } agsInfo { str name_en name_ch } } " +
+  "runningResult { homeScore awayScore corner homeCorner awayCorner } " +
+  "runningResultExtra { homeScore awayScore corner homeCorner awayCorner } " +
+  "adminOperation { remark { typ } } " +
+  "foPools(fbOddsTypes: $fbOddsTypes) { id status oddsType instNo inplay name_ch name_en updateAt " +
+  "expectedSuspendDateTime lines { lineId status condition main combinations { " +
+  "combId str status offerEarlySettlement currentOdds selections { selId str name_ch name_en } } } } } }";
+
+function getFbWorkerUrl() {
+  return (localStorage.getItem(HKJC_WORKER_STORAGE) || "").trim().replace(/\/+$/, "");
+}
+
+function refreshFbWorkerBadge() {
+  const badge = document.getElementById("fb-worker-badge");
+  if (!badge) return;
+  badge.textContent = getFbWorkerUrl() ? "Worker 已共用 ✅" : "設定 Worker";
+}
+
+function toggleFbWorkerBox(forceOpen = null) {
+  const box = document.getElementById("fb-worker-box");
+  if (!box) return;
+  const show = forceOpen !== null ? forceOpen : box.style.display === "none";
+  box.style.display = show ? "block" : "none";
+  if (show) {
+    const inp = document.getElementById("fb-worker-url-input");
+    if (inp) inp.value = getFbWorkerUrl();
+  }
+}
+
+function saveFbWorkerUrl() {
+  const inp = document.getElementById("fb-worker-url-input");
+  const val = (inp?.value || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/.+/.test(val)) {
+    showToast("請輸入有效嘅 Worker 網址（https://...workers.dev）");
+    return;
+  }
+  localStorage.setItem(HKJC_WORKER_STORAGE, val);
+  refreshFbWorkerBadge();
+  toggleFbWorkerBox(false);
+  showToast("✅ Worker 網址已儲存（與賽馬頁共用）！");
+}
+
+function clearFbWorkerUrl() {
+  localStorage.removeItem(HKJC_WORKER_STORAGE);
+  const inp = document.getElementById("fb-worker-url-input");
+  if (inp) inp.value = "";
+  refreshFbWorkerBadge();
+  showToast("已清除 Worker 網址");
+}
+
+function foldTeamKeyJS(str) {
+  return String(str || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(fc|afc|cf|sc|ac|as|ss|ssc|ud|cd|rcd|vfb|vfl|tsg|sv)\b/g, " ")
+    .replace(/\bmanchester\b/g, "man")
+    .replace(/\bunited\b/g, "utd")
+    .replace(/\bwolverhampton(\s+wanderers)?\b/g, "wolves")
+    .replace(/\bnottingham\b/g, "nottm")
+    .replace(/\btottenham(\s+hotspur)?\b/g, "spurs")
+    .replace(/\b(atletico|athletic)\b/g, "ath")
+    .replace(/\bparis(\s+saint)?\s+germain\b/g, "psg")
+    .replace(/\bparis\s+sg\b/g, "psg")
+    .replace(/\binternazionale\b/g, "inter")
+    .replace(/\binter\s+milan\b/g, "inter")
+    .replace(/\bbayern\s+(munich|munchen)\b/g, "bayern")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseHkjcCondLineJS(cond) {
+  const s = String(cond || "").replace(/[\[\]\s]/g, "");
+  if (!s) return null;
+  if (s.includes("/")) {
+    const [a, b] = s.split("/").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b)) return Math.round(((a + b) / 2) * 100) / 100;
+    return null;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function extractFlatOddsFromHkjcMatchJS(rawMatch) {
+  const out = {};
+  for (const pool of rawMatch?.foPools || []) {
+    const ot = String(pool?.oddsType || "").toUpperCase();
+    const lines = (pool?.lines || []).filter((ln) => {
+      const st = String(ln?.status || "").toUpperCase();
+      return st !== "CLOSED" && st !== "SUSPENDED" && st !== "VOID";
+    });
+    if (!lines.length) continue;
+
+    const parseCombs = (ln) => {
+      const map = {};
+      for (const c of ln.combinations || []) {
+        const cst = String(c?.status || "").toUpperCase();
+        if (cst === "CLOSED" || cst === "SUSPENDED" || cst === "VOID") continue;
+        const k = String(c?.str || "").toUpperCase();
+        const v = Number(c?.currentOdds);
+        if (k && Number.isFinite(v) && v > 1.0) map[k] = v;
+      }
+      return map;
+    };
+
+    if (ot === "HAD") {
+      const ln = lines.find((x) => x.main) || lines[0];
+      const cm = parseCombs(ln);
+      if (cm.H && cm.D && cm.A) {
+        out.H = cm.H; out.D = cm.D; out.A = cm.A;
+      }
+    } else if (ot === "HIL") {
+      const ln25 = lines.find((x) => Math.abs((parseHkjcCondLineJS(x.condition) ?? -99) - 2.5) < 0.01);
+      const ln = ln25 || lines.find((x) => x.main) || lines[0];
+      const lv = parseHkjcCondLineJS(ln.condition);
+      const cm = parseCombs(ln);
+      const oVal = cm.H || cm.HIGH || cm.O;
+      const uVal = cm.L || cm.LOW || cm.U;
+      if (lv !== null && oVal && uVal) {
+        out.OU_LINE = lv; out.O25 = oVal; out.U25 = uVal;
+      }
+    } else if (ot === "HDC") {
+      const ln = lines.find((x) => x.main) || lines[0];
+      const lv = parseHkjcCondLineJS(ln.condition);
+      const cm = parseCombs(ln);
+      if (lv !== null && cm.H && cm.A) {
+        out.AH_LINE = lv; out.AHH = cm.H; out.AHA = cm.A;
+      }
+    } else if (ot === "CHL") {
+      const ln = lines.find((x) => x.main) || lines[0];
+      const lv = parseHkjcCondLineJS(ln.condition);
+      const cm = parseCombs(ln);
+      const coVal = cm.H || cm.HIGH || cm.O;
+      const cuVal = cm.L || cm.LOW || cm.U;
+      if (lv !== null && coVal && cuVal) {
+        out.CORNER_LINE = lv; out.CO = coVal; out.CU = cuVal;
+      }
+    }
+  }
+  return out;
+}
+
+function teamMatchesHkjcObjJS(canonName, hkjcTeamObj) {
+  if (!canonName || !hkjcTeamObj) return false;
+  const zhCanon = zhTeam(canonName);
+  const hCh = String(hkjcTeamObj.name_ch || "").trim();
+  const hEn = String(hkjcTeamObj.name_en || "").trim();
+  if (hCh && zhCanon && (hCh === zhCanon || hCh.includes(zhCanon) || zhCanon.includes(hCh))) {
+    return true;
+  }
+  const fCanon = foldTeamKeyJS(canonName);
+  const fEn = foldTeamKeyJS(hEn);
+  if (fCanon && fEn && (fCanon === fEn || fCanon.includes(fEn) || fEn.includes(fCanon))) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchLiveFootballOddsFromWorker() {
+  const workerUrl = getFbWorkerUrl();
+  if (!workerUrl) {
+    toggleFbWorkerBox(true);
+    showToast("請先貼上你的免費 Cloudflare Worker 網址", 3600);
+    return;
+  }
+  await ensureReady();
+  const fixtures = STATIC_SNAPSHOT ? (STATIC_SNAPSHOT.fixtures || []) : CURRENT_FIXTURES;
+  if (!fixtures.length) {
+    showToast("目前未有可更新之賽程清單");
+    return;
+  }
+
+  const btn = document.getElementById("btn-fb-live-worker");
+  const bar = document.getElementById("fb-worker-bar");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 連線馬會實盤中...";
+  }
+  if (bar) {
+    bar.style.display = "block";
+    bar.style.background = "var(--sky-bg)";
+    bar.style.color = "var(--accent)";
+    bar.textContent = "⚡ 正透過 Cloudflare Worker 抓取馬會足球實盤（主客和 / 大小球 / 讓球 / 角球）...";
+  }
+
+  try {
+    const mergedRaw = {};
+    // Fetch 4 whitelisted paired batches across first 2 pages (up to 50 live HKJC matches) in parallel
+    const tasks = [];
+    for (const batch of HKJC_FB_POOL_BATCHES) {
+      for (let page = 0; page < 2; page++) {
+        tasks.push({ batch, startIndex: page * 25 + 1, endIndex: (page + 1) * 25 });
+      }
+    }
+
+    const responses = await Promise.all(
+      tasks.map(async ({ batch, startIndex, endIndex }) => {
+        const resp = await fetch(workerUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            variables: {
+              fbOddsTypes: batch,
+              fbOddsTypesM: batch,
+              inplayOnly: false,
+              featuredMatchesOnly: false,
+              startDate: null,
+              endDate: null,
+              tournIds: null,
+              matchIds: null,
+              tournId: null,
+              tournProfileId: null,
+              subType: null,
+              startIndex,
+              endIndex,
+              frontEndIds: null,
+              earlySettlementOnly: false,
+              showAllMatch: false,
+              tday: null,
+              tIdList: null,
+            },
+            query: HKJC_FB_MATCH_LIST_QUERY,
+          }),
+        });
+        if (!resp.ok) throw new Error(`Worker HTTP ${resp.status}`);
+        return await resp.json();
+      })
+    );
+
+    for (const body of responses) {
+      const list = body?.data?.matches || [];
+      for (const m of list) {
+        if (!m?.id) continue;
+        if (!mergedRaw[m.id]) {
+          mergedRaw[m.id] = { ...m, foPools: [...(m.foPools || [])] };
+        } else {
+          const seen = new Set((mergedRaw[m.id].foPools || []).map((p) => p.oddsType));
+          for (const p of m.foPools || []) {
+            if (p?.oddsType && !seen.has(p.oddsType)) {
+              mergedRaw[m.id].foPools.push(p);
+              seen.add(p.oddsType);
+            }
+          }
+        }
+      }
+    }
+
+    const hkjcMatches = Object.values(mergedRaw);
+    let matchedCount = 0;
+
+    for (const item of fixtures) {
+      const an = item.analysis;
+      const hit = hkjcMatches.find(
+        (hm) =>
+          teamMatchesHkjcObjJS(an.home_team, hm.homeTeam) &&
+          teamMatchesHkjcObjJS(an.away_team, hm.awayTeam)
+      );
+      if (!hit) continue;
+      const flat = extractFlatOddsFromHkjcMatchJS(hit);
+      if (!Object.keys(flat).length) continue;
+
+      item.odds = { ...(item.odds || {}), ...flat };
+      item.analysis = rebuildMarketsAndEV(
+        an,
+        flat.H ?? item.odds.H ?? null,
+        flat.D ?? item.odds.D ?? null,
+        flat.A ?? item.odds.A ?? null,
+        flat.O25 ?? item.odds.O25 ?? null,
+        flat.U25 ?? item.odds.U25 ?? null,
+        flat.OU_LINE ?? 2.5,
+        flat.AH_LINE ?? item.odds.AH_LINE ?? null,
+        flat.AHH ?? item.odds.AHH ?? null,
+        flat.AHA ?? item.odds.AHA ?? null,
+        flat.CORNER_LINE ?? item.odds.CORNER_LINE ?? null,
+        flat.CO ?? item.odds.CO ?? null,
+        flat.CU ?? item.odds.CU ?? null
+      );
+      const src = String(item.source || "");
+      if (!src.includes("HKJC即時")) {
+        item.source = src ? `${src}+HKJC即時` : "HKJC即時";
+      }
+      matchedCount++;
+    }
+
+    if (STATIC_SNAPSHOT?.fixtures) {
+      STATIC_SNAPSHOT.fixtures.sort((a, b) => {
+        const aAnc = a.analysis.is_parlay_anchor ? 1 : 0;
+        const bAnc = b.analysis.is_parlay_anchor ? 1 : 0;
+        if (bAnc !== aAnc) return bAnc - aAnc;
+        const aEv = a.analysis.best_value_bet?.ev ?? -1;
+        const bEv = b.analysis.best_value_bet?.ev ?? -1;
+        if (bEv !== aEv) return bEv - aEv;
+        return (b.analysis.rules?.signal_score || 0) - (a.analysis.rules?.signal_score || 0);
+      });
+    }
+
+    await loadFixtures();
+    if (bar) {
+      bar.style.background = matchedCount > 0 ? "var(--emerald-bg)" : "var(--amber-bg)";
+      bar.style.color = matchedCount > 0 ? "var(--emerald)" : "var(--gold)";
+      bar.textContent =
+        matchedCount > 0
+          ? `✅ 已直連馬會實盤（掃描 ${hkjcMatches.length} 場）：成功即時覆蓋 ${matchedCount} 場賽事之主客和／大小／讓球／角球賠率並重算全部 EV 與風控！`
+          : `ℹ️ 已掃描馬會 ${hkjcMatches.length} 場實盤，但目前暫未對齊到本頁篩選範圍內之 16 項聯賽賽事。`;
+    }
+    showToast(`✅ 馬會實盤即時更新 ${matchedCount} 場！`);
+  } catch (e) {
+    if (bar) {
+      bar.style.background = "var(--rose-bg)";
+      bar.style.color = "var(--rose)";
+      bar.textContent = `❌ 抓取馬會實盤失敗：${e.message}`;
+    }
+    showToast(`抓取失敗：${e.message}`, 4200);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⚡ 2秒抓馬會實盤";
+    }
+  }
+}
+
 /* ---------------- Boot ---------------- */
 window.addEventListener("DOMContentLoaded", async () => {
+  refreshFbWorkerBadge();
   refreshKeyBadge();
   INIT_PROMISE = loadStatus();
   await INIT_PROMISE;
