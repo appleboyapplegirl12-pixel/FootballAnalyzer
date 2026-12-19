@@ -17,6 +17,11 @@ if str(BASE_DIR) not in sys.path:
 from backtester import run_walkforward_backtest
 from config import DEFAULT_SETTINGS, LEAGUES, STATIC_DIR
 from data_fetcher import load_fixtures, load_league_matches, load_meta, refresh_all_data
+from lineup_updater import (
+    ensure_pre_lineup_baseline,
+    make_fixture_key,
+    update_snapshot_with_lineups,
+)
 from models import LeagueAnalyzer
 from team_names_zh import TEAM_ZH
 
@@ -191,26 +196,30 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             odds_cu=fx.get("odds_cu"),
             match_date=fx.get("date"),
         )
-        enriched_fixtures.append(
-            {
-                "league": lg,
-                "league_zh": LEAGUES.get(lg, {}).get("name_zh", lg),
-                "date": fx.get("date", ""),
-                "time": fx.get("time", ""),
-                "source": fx.get("source", ""),
-                "odds": {
-                    "H": fx.get("odds_h"),
-                    "D": fx.get("odds_d"),
-                    "A": fx.get("odds_a"),
-                    "O25": fx.get("odds_o25"),
-                    "U25": fx.get("odds_u25"),
-                    "AH_LINE": fx.get("ah_line"),
-                    "AHH": fx.get("odds_ahh"),
-                    "AHA": fx.get("odds_aha"),
-                },
-                "analysis": an,
-            }
-        )
+        item_obj = {
+            "league": lg,
+            "league_zh": LEAGUES.get(lg, {}).get("name_zh", lg),
+            "date": fx.get("date", ""),
+            "time": fx.get("time", ""),
+            "source": fx.get("source", ""),
+            "odds": {
+                "H": fx.get("odds_h"),
+                "D": fx.get("odds_d"),
+                "A": fx.get("odds_a"),
+                "OU_LINE": fx.get("ou_line"),
+                "O25": fx.get("odds_o25"),
+                "U25": fx.get("odds_u25"),
+                "AH_LINE": fx.get("ah_line"),
+                "AHH": fx.get("odds_ahh"),
+                "AHA": fx.get("odds_aha"),
+                "CORNER_LINE": fx.get("corner_line"),
+                "CO": fx.get("odds_co"),
+                "CU": fx.get("odds_cu"),
+            },
+            "analysis": an,
+        }
+        ensure_pre_lineup_baseline(item_obj, now_hkt)
+        enriched_fixtures.append(item_obj)
 
     enriched_fixtures.sort(
         key=lambda x: (
@@ -226,6 +235,8 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
     return {
         "mode": "static",
         "generated_at_hkt": now_hkt,
+        "lineup_updated_at_hkt": None,
+        "lineup_confirmed_count": 0,
         "team_zh": TEAM_ZH,
         "risk_settings": {
             "draw_odds_min": DEFAULT_SETTINGS["draw_odds_min"],
@@ -258,7 +269,12 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
     }
 
 
-def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any]:
+def export_static_site(
+    output_dir: Path,
+    refresh: bool = False,
+    check_lineups: bool = True,
+    lineup_window_minutes: int = 90,
+) -> dict[str, Any]:
     if refresh:
         print("正在下載全部 16 項聯賽及盃賽最新歷史戰績與賽程...")
         refresh_all_data()
@@ -268,6 +284,19 @@ def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any
     data_out = output_dir / "data"
     static_out.mkdir(parents=True, exist_ok=True)
     data_out.mkdir(parents=True, exist_ok=True)
+
+    # Preserve existing pre_lineup baselines if snapshot.json already exists
+    snap_path = data_out / "snapshot.json"
+    prev_pre_map: dict[str, dict[str, Any]] = {}
+    if snap_path.exists():
+        try:
+            old_snap = json.loads(snap_path.read_text(encoding="utf-8"))
+            for old_item in old_snap.get("fixtures") or []:
+                lm = old_item.get("lineup_meta") or {}
+                if isinstance(lm.get("pre_lineup"), dict):
+                    prev_pre_map[make_fixture_key(old_item)] = lm["pre_lineup"]
+        except Exception:
+            pass
 
     # Copy index.html to root of dist/, and styles.css / app.js into dist/static/
     shutil.copy2(STATIC_DIR / "index.html", output_dir / "index.html")
@@ -283,7 +312,30 @@ def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any
 
     print("正在生成手機版靜態分析與回測資料包 (snapshot.json)...")
     snapshot = build_snapshot(include_backtests=True)
-    snap_path = data_out / "snapshot.json"
+
+    # Restore preserved pre_lineup baselines from earlier pre-match builds
+    if prev_pre_map:
+        for item in snapshot.get("fixtures") or []:
+            fk = make_fixture_key(item)
+            if fk in prev_pre_map and isinstance(item.get("lineup_meta"), dict):
+                item["lineup_meta"]["pre_lineup"] = prev_pre_map[fk]
+
+    # Check official starting XIs for any fixtures already inside pre-kickoff window
+    if check_lineups:
+        try:
+            snapshot, lu_sum = update_snapshot_with_lineups(
+                snapshot,
+                minutes_before=lineup_window_minutes,
+                fetch_hkjc=False,  # Daily refresh already fetched HKJC odds
+            )
+            if lu_sum.get("window_matches", 0) > 0:
+                print(
+                    f"  - 賽前正選檢查：開波窗內 {lu_sum['window_matches']} 場｜"
+                    f"已確認正選 {lu_sum['confirmed_count']} 場｜未確認 {lu_sum['unconfirmed_count']} 場"
+                )
+        except Exception as exc:
+            print(f"  - 賽前正選檢查略過（不影響主快照）：{exc}")
+
     snap_path.write_text(
         json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
@@ -293,6 +345,7 @@ def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any
         f"靜態手機版網頁生成完成：{output_dir}\n"
         f"  - snapshot.json 大小：{size_kb:.1f} KB\n"
         f"  - 賽程場數：{len(snapshot['fixtures'])}\n"
+        f"  - 已確認正選：{snapshot.get('lineup_confirmed_count', 0)} 場\n"
         f"  - 預跑回測組數：{len(snapshot['backtests'])}"
     )
     return snapshot
@@ -301,9 +354,10 @@ def export_static_site(output_dir: Path, refresh: bool = False) -> dict[str, Any
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build static mobile site for GitHub Pages")
     parser.add_argument("--refresh", action="store_true", help="Fetch latest data before building")
+    parser.add_argument("--no-lineups", action="store_true", help="Skip ESPN pre-kickoff lineup check")
     parser.add_argument("--output", default=str(BASE_DIR / "dist"), help="Output directory (default: dist)")
     args = parser.parse_args()
-    export_static_site(Path(args.output), refresh=args.refresh)
+    export_static_site(Path(args.output), refresh=args.refresh, check_lineups=not args.no_lineups)
 
 
 if __name__ == "__main__":
