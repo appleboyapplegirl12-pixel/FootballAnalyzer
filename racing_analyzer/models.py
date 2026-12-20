@@ -282,10 +282,15 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _score_recent_form(
-    last6: list[str], past_runs: list[dict[str, Any]] | None = None
+    last6: list[str],
+    past_runs: list[dict[str, Any]] | None = None,
+    apply_rookie_shrinkage: bool = True,
 ) -> tuple[float, float, list[str]]:
     """
     Score last 6 runs (leftmost = most recent in HKJC RaceCard) plus consistency score.
+    When `apply_rookie_shrinkage=True` (i.e. real racecards where veteran runners have 3-6 starts),
+    applies Empirical-Bayes shrinkage to 1-2 start horses so a 1-start winner ['1'] cannot
+    inflate to 99/90 above proven multi-start form.
     Returns (form_score, consistency_score, tags).
     """
     if not last6:
@@ -311,13 +316,32 @@ def _score_recent_form(
     if den_sum <= 0:
         return 46.0, 48.0, []
 
-    score = num_sum / den_sum
+    k = len(parsed_runs)
+    raw_score = num_sum / den_sum
+
+    if apply_rookie_shrinkage:
+        prior_w = 1.2 if k == 1 else (0.5 if k == 2 else 0.0)
+        cons_prior_w = 2.0
+        bonus_scale = 0.55 if k == 1 else (0.80 if k == 2 else 1.0)
+    else:
+        prior_w = 0.0
+        cons_prior_w = 0.0
+        bonus_scale = 1.0
+
+    score = (k * raw_score + prior_w * 52.0) / (k + prior_w) if prior_w > 0 else raw_score
+
     tags: list[str] = []
+    if apply_rookie_shrinkage:
+        if k == 1:
+            tags.append("僅跑1仗")
+        elif k == 2:
+            tags.append("僅跑2仗")
+
     if parsed_runs and parsed_runs[0] == 1:
-        score += 4.5
+        score += 4.5 * bonus_scale
         tags.append("上仗冠軍")
     elif parsed_runs and parsed_runs[0] <= 3:
-        score += 2.5
+        score += 2.5 * bonus_scale
         tags.append(f"上仗第{parsed_runs[0]}")
 
     recent3_top3 = sum(1 for p in parsed_runs[:3] if p <= 3)
@@ -337,14 +361,19 @@ def _score_recent_form(
         latest = past_runs[-1]
         lbw = latest.get("lbw")
         if lbw is not None and 2 <= (latest.get("place") or 99) <= 6 and lbw <= 2.25:
-            score += 3.5
+            score += 3.5 * bonus_scale
 
-    # Consistency score: % of recent runs finishing Top 5 vs chronic bottom-half
-    top5_rate = sum(1 for p in parsed_runs if p <= 5) / len(parsed_runs)
-    tail_rate = sum(1 for p in parsed_runs if p >= 10) / len(parsed_runs)
-    consistency_s = _clamp(42.0 + top5_rate * 48.0 - tail_rate * 26.0, 15.0, 95.0)
+    # Consistency score: Bayesian-smoothed when comparing rookies vs veterans
+    top5_rate = sum(1 for p in parsed_runs if p <= 5) / k
+    tail_rate = sum(1 for p in parsed_runs if p >= 10) / k
+    raw_cons = _clamp(42.0 + top5_rate * 48.0 - tail_rate * 26.0, 15.0, 95.0)
+    consistency_s = (
+        _clamp((k * raw_cons + cons_prior_w * 48.0) / (k + cons_prior_w), 18.0, 92.0)
+        if cons_prior_w > 0
+        else raw_cons
+    )
 
-    return _clamp(score, 15.0, 99.0), consistency_s, tags
+    return _clamp(score, 15.0, 96.0), consistency_s, tags
 
 
 def _score_market_and_class(
@@ -749,6 +778,12 @@ def analyze_race(
     trainers = hist_stats.get("trainers", {})
     combos = hist_stats.get("combos", {})
 
+    # Detect whether this race has full HKJC RaceCard 3-6 run histories (vs short backtest window)
+    field_has_veterans = any(
+        sum(1 for x in (rr.get("last6") or []) if re.search(r"\d+", str(x))) >= 3
+        for rr in runners
+    )
+
     scored_runners: list[dict[str, Any]] = []
     for r, style, eff_w in zip(runners, runner_styles, eff_weights):
         tags: list[dict[str, str]] = []
@@ -759,15 +794,21 @@ def analyze_race(
         )
         late_kick = avg_kick_map.get(r.get("brand_no", ""), avg_kick_map.get(r.get("horse_name", ""), 0.0))
 
-        # Factor 1: Recent 6-run Form + Consistency
-        form_s, consistency_s, f_tags = _score_recent_form(r.get("last6", []), past_runs=past_runs)
+        # Factor 1: Recent 6-run Form + Consistency (with Bayesian small-sample shrinkage on real racecards)
+        last6_list = r.get("last6", []) or []
+        starts_count = sum(1 for x in last6_list if re.search(r"\d+", str(x)))
+        form_s, consistency_s, f_tags = _score_recent_form(
+            last6_list,
+            past_runs=past_runs,
+            apply_rookie_shrinkage=field_has_veterans,
+        )
         for ft in f_tags:
-            tags.append(
-                {
-                    "text": ft,
-                    "tone": "emerald" if ("冠軍" in ft or "準繩" in ft or "回勇" in ft) else "sky",
-                }
+            tone = (
+                "amber"
+                if ("僅跑" in ft or "新馬" in ft)
+                else ("emerald" if ("冠軍" in ft or "準繩" in ft or "回勇" in ft) else "sky")
             )
+            tags.append({"text": ft, "tone": tone})
 
         # Factor 2: Horse Historical Market Strength + Class Drop / Rating Positioning
         mkt_cls_s, mc_tags = _score_market_and_class(r, race, past_runs)
@@ -854,7 +895,7 @@ def analyze_race(
             if gap <= 0.25:
                 tags.append({"text": "同程最快", "tone": "amber"})
 
-        # Course & Distance proven record in recent results (when venue/distance valid)
+        # Course & Distance + Surface (AWT) proven record & large distance switch check
         cd_runs = [
             x
             for x in past_runs
@@ -869,6 +910,33 @@ def analyze_race(
                 speed_s = _clamp(speed_s + min(12.0, cd_top3 * 6.0), 25.0, 96.0)
                 if cd_top3 >= 2 or (len(cd_runs) >= 1 and cd_runs[-1]["place"] == 1):
                     tags.append({"text": "同場同程準", "tone": "emerald"})
+
+        is_awt_debut = False
+        if surface == "全天候跑道":
+            awt_runs = [x for x in past_runs if x.get("surface") == "全天候跑道"]
+            turf_runs = [x for x in past_runs if x.get("surface") != "全天候跑道"]
+            awt_top3 = sum(1 for x in awt_runs if (x.get("place") or 99) <= 3)
+            if awt_top3 >= 1:
+                speed_s = _clamp(speed_s + min(9.0, 5.0 + awt_top3 * 2.0), 20.0, 96.0)
+                tags.append({"text": "泥地有實績", "tone": "emerald"})
+            elif not awt_runs and not r.get("best_time_sec"):
+                is_awt_debut = True
+                if len(turf_runs) >= 2:
+                    speed_s = _clamp(speed_s - 5.5, 20.0, 96.0)
+                tags.append({"text": "⚠️ 首戰泥地", "tone": "rose"})
+
+        if past_runs and past_runs[-1].get("distance"):
+            dist_delta = abs(int(past_runs[-1]["distance"]) - distance)
+            if dist_delta >= 400:
+                speed_s = _clamp(speed_s - 3.5, 20.0, 96.0)
+                tags.append({"text": f"大幅轉程({dist_delta}m)", "tone": "slate"})
+
+        # Post-win heavy weight / big rating hike bounce check
+        won_last = bool(last6_list) and str(last6_list[0]).strip() == "1"
+        rc_val = int(r.get("rating_change") or 0)
+        post_win_heavy_weight = bool(won_last and (eff_w >= avg_eff_weight + 4.0 or rc_val >= 7))
+        if post_win_heavy_weight:
+            tags.append({"text": "贏後加磅考驗", "tone": "amber"})
 
         days = r.get("days_since_last")
         if days is not None:
@@ -915,6 +983,9 @@ def analyze_race(
             {
                 **r,
                 "effective_weight": eff_w,
+                "starts_count": starts_count,
+                "is_awt_debut": is_awt_debut,
+                "post_win_heavy_weight": post_win_heavy_weight,
                 "style": style,
                 "late_kick": late_kick,
                 "score": round(composite, 1),
@@ -956,20 +1027,45 @@ def analyze_race(
     for idx, r_obj in enumerate(ranked, start=1):
         r_obj["model_rank"] = idx
 
+    # Count debutants (horses with zero HK starts) — races with >=3 debutants have high unexposed variance
+    debutants_count = sum(1 for x in scored_runners if int(x.get("starts_count") or 0) == 0)
+
     # Compute Normalized Shannon Entropy to measure race competitiveness (重心分明 vs 混戰場次)
     entropy = -sum(p * math.log(max(p, 1e-12)) for p in win_probs)
     norm_entropy = entropy / math.log(max(2, n)) if n > 1 else 0.0
-    if norm_entropy <= 0.87 or (ranked[0]["win_prob"] >= 0.24 and (len(ranked) < 2 or ranked[0]["score"] - ranked[1]["score"] >= 4.5)):
+    if debutants_count >= 3:
+        competitiveness = "新馬混戰"
+    elif norm_entropy <= 0.87 or (ranked[0]["win_prob"] >= 0.24 and (len(ranked) < 2 or ranked[0]["score"] - ranked[1]["score"] >= 4.5)):
         competitiveness = "重心分明"
     elif norm_entropy >= 0.955 or ranked[0]["win_prob"] < 0.15:
         competitiveness = "混戰場次"
     else:
         competitiveness = "形勢均勻"
 
-    # Identify Banker, Dark Horse, and Top Quinella / Quinella Place recommendations
+    # Identify Banker, Anchor Risk Guardrails, Dark Horse, and Top Quinella / QP recommendations
     banker = ranked[0] if ranked else None
     second = ranked[1] if len(ranked) > 1 else None
     margin = round(banker["score"] - second["score"], 1) if (banker and second) else 0.0
+
+    anchor_risk_flags: list[str] = []
+    if banker:
+        bk_starts = int(banker.get("starts_count") or 0)
+        if bk_starts < 3:
+            anchor_risk_flags.append(f"少賽經驗（僅跑{bk_starts}仗）")
+        if debutants_count >= 3:
+            anchor_risk_flags.append(f"同場{debutants_count}匹初出新馬（未露底混戰）")
+        if surface == "全天候跑道" and banker.get("is_awt_debut"):
+            anchor_risk_flags.append("首戰泥地無同場地實績")
+        if banker.get("post_win_heavy_weight"):
+            anchor_risk_flags.append("上仗贏馬後負重磅／大幅加分")
+        if competitiveness in ("混戰場次", "新馬混戰") and not any("初出新馬" in x for x in anchor_risk_flags):
+            anchor_risk_flags.append(f"{competitiveness}（變數偏高）")
+    is_safe_anchor = bool(
+        banker is not None
+        and len(anchor_risk_flags) == 0
+        and float(banker["win_prob"]) >= 0.18
+        and margin >= 2.0
+    )
 
     # Dark horse: best-looking horse ranked #3..#6 with pace/draw/gear/class upside
     dark_horse = None
@@ -986,6 +1082,7 @@ def analyze_race(
     return {
         **race,
         "field_size": n,
+        "debutants_count": debutants_count,
         "place_spots": place_spots,
         "entropy": round(norm_entropy, 4),
         "competitiveness": competitiveness,
@@ -1003,6 +1100,9 @@ def analyze_race(
                 "place_prob": banker["place_prob"],
                 "fair_win_odds": banker["fair_win_odds"],
                 "margin_over_2nd": margin,
+                "starts_count": int(banker.get("starts_count") or 0),
+                "is_safe_anchor": is_safe_anchor,
+                "anchor_risk_flags": anchor_risk_flags,
             } if banker else None,
             "dark_horse": {
                 "horse_no": dark_horse["horse_no"],
@@ -1039,14 +1139,19 @@ def analyze_full_meeting(
     ]
     analyzed_races.sort(key=lambda x: x["race_no"])
 
-    # Rank Day's Best Bankers across all races by Banker Win% + Score Margin over #2 - Entropy penalty
+    # Rank Day's Best Bankers prioritizing strict `is_safe_anchor` over high-risk rookie/debutant races
     best_bets = []
     for r in analyzed_races:
         bk = r.get("recommendations", {}).get("banker")
         if not bk:
             continue
         entropy_adj = (1.0 - float(r.get("entropy") or 0.92)) * 40.0
-        confidence = round(bk["win_prob"] * 100.0 + bk["margin_over_2nd"] * 1.8 + entropy_adj, 1)
+        risk_flags = list(bk.get("anchor_risk_flags") or [])
+        risk_penalty = len(risk_flags) * 9.0
+        confidence = round(
+            max(5.0, bk["win_prob"] * 100.0 + bk["margin_over_2nd"] * 1.5 + entropy_adj - risk_penalty),
+            1,
+        )
         best_bets.append(
             {
                 "race_no": r["race_no"],
@@ -1054,19 +1159,21 @@ def analyze_full_meeting(
                 "post_time": r["post_time"],
                 "distance": r["distance"],
                 "race_class": r["race_class"],
+                "surface": r.get("surface", "草地"),
                 "pace_type": r["pace"]["type"],
                 "competitiveness": r.get("competitiveness", "形勢均勻"),
+                "debutants_count": int(r.get("debutants_count") or 0),
                 "confidence": confidence,
                 **bk,
                 "legs_str": r["recommendations"]["banker_legs_str"],
                 "dark_horse": r["recommendations"]["dark_horse"],
             }
         )
-    best_bets.sort(key=lambda x: x["confidence"], reverse=True)
+    best_bets.sort(key=lambda x: (1 if x.get("is_safe_anchor") else 0, x["confidence"]), reverse=True)
 
     return {
         "ok": True,
-        "model_version": "v2.0 (10-Factor + Discounted Harville)",
+        "model_version": "v2.1 (Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
         "meeting": meeting_data.get("meeting", {}),
         "history_summary": {
             "total_starts": len(recent_results),

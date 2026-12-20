@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
 import os
 import random
 import re
@@ -25,7 +26,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from data_fetcher import DATA_DIR, load_racecard, load_recent_results
-from models import analyze_full_meeting, blend_with_market_odds
+from models import _discounted_harville_place_probs, analyze_full_meeting, blend_with_market_odds
 
 HKT = timezone(timedelta(hours=8))
 
@@ -369,6 +370,101 @@ def enrich_meeting_with_live_odds(
                     all_value_picks.append(pick)
 
         race_value_horses.sort(key=lambda x: x["ev"], reverse=True)
+
+        # v2.1: Normalize 35/65 blended probabilities across the field, compute live entropy
+        # & blended Discounted Harville Place probabilities, and re-evaluate anchor safety with market agreement.
+        runners_list = race.get("runners", [])
+        raw_bp = [
+            float(r.get("blended_win_prob") if r.get("blended_win_prob") is not None else r.get("win_prob", 0.05))
+            for r in runners_list
+        ]
+        bp_sum = sum(raw_bp) or 1.0
+        norm_bp = [p / bp_sum for p in raw_bp]
+        place_spots = int(race.get("place_spots") or (3 if len(runners_list) >= 8 else 2))
+        blended_pla = _discounted_harville_place_probs(norm_bp, place_spots=place_spots)
+
+        for r, nbp, bpp in zip(runners_list, norm_bp, blended_pla):
+            r["blended_win_prob_norm"] = round(nbp, 4)
+            r["blended_place_prob"] = round(bpp, 4)
+
+        live_entropy = (
+            -sum(p * math.log(max(p, 1e-12)) for p in norm_bp) / math.log(max(2, len(norm_bp)))
+            if len(norm_bp) > 1
+            else 0.0
+        )
+        race["live_entropy"] = round(live_entropy, 4)
+
+        # Rank horses by blended win probability & by market odds
+        by_blended = sorted(runners_list, key=lambda x: x.get("blended_win_prob_norm", 0.0), reverse=True)
+        odds_ranked_nos = [
+            hno for hno, _ in sorted(win_map.items(), key=lambda kv: kv[1])
+        ]
+        top_b = by_blended[0] if by_blended else None
+        sec_b = by_blended[1] if len(by_blended) > 1 else None
+        if top_b:
+            bk_no = int(top_b["horse_no"])
+            bk_odd = win_map.get(bk_no)
+            bk_pla_odd = pla_map.get(bk_no)
+            mkt_rank = (odds_ranked_nos.index(bk_no) + 1) if bk_no in odds_ranked_nos else 99
+            b_margin = round(
+                float(top_b.get("blended_win_prob_norm", 0.0))
+                - (float(sec_b.get("blended_win_prob_norm", 0.0)) if sec_b else 0.0),
+                4,
+            )
+
+            # Recompute anchor risk flags strictly for the live-blended top contender
+            risk_flags: list[str] = []
+            bk_starts = int(top_b.get("starts_count") or 0)
+            debutants_cnt = int(race.get("debutants_count") or 0)
+            if bk_starts < 3:
+                risk_flags.append(f"少賽經驗（僅跑{bk_starts}仗）")
+            if debutants_cnt >= 3:
+                risk_flags.append(f"同場{debutants_cnt}匹初出新馬（未露底混戰）")
+            if race.get("surface") == "全天候跑道" and top_b.get("is_awt_debut"):
+                risk_flags.append("首戰泥地無同場地實績")
+            if top_b.get("post_win_heavy_weight"):
+                risk_flags.append("上仗贏馬後負重磅／大幅加分")
+            if live_entropy >= 0.945:
+                risk_flags.append("實盤混戰（多匹勢均力敵）")
+            if mkt_rank > 2 or (bk_odd is not None and bk_odd >= 6.5):
+                risk_flags.append(f"市場未完全認同（實盤第{mkt_rank}熱 @{bk_odd:.1f}倍）" if bk_odd else "市場未確認")
+
+            market_agrees = mkt_rank <= 2 and (bk_odd is not None and bk_odd < 6.5)
+            is_safe_anchor = bool(
+                len(risk_flags) == 0
+                and market_agrees
+                and float(top_b.get("blended_win_prob_norm", 0.0)) >= 0.20
+                and b_margin >= 0.04
+            )
+
+            rec_bk = {
+                "horse_no": bk_no,
+                "horse_name": top_b["horse_name"],
+                "score": top_b["score"],
+                "win_prob": top_b["win_prob"],
+                "place_prob": top_b["place_prob"],
+                "blended_win_prob": top_b["blended_win_prob_norm"],
+                "blended_place_prob": top_b["blended_place_prob"],
+                "live_win_odds": bk_odd,
+                "live_place_odds": bk_pla_odd,
+                "mkt_rank": mkt_rank,
+                "market_agrees": market_agrees,
+                "fair_win_odds": round(1.0 / max(top_b["blended_win_prob_norm"], 0.005), 1),
+                "margin_over_2nd": round(
+                    float(top_b["score"]) - (float(sec_b["score"]) if sec_b else 0.0), 1
+                ),
+                "blended_margin": b_margin,
+                "starts_count": bk_starts,
+                "is_safe_anchor": is_safe_anchor,
+                "anchor_risk_flags": risk_flags,
+            }
+            race.setdefault("recommendations", {})["banker"] = rec_bk
+            pq_legs = [f"{x['horse_no']} {x['horse_name']}" for x in by_blended[1:4]]
+            if pq_legs:
+                race["recommendations"]["banker_legs_str"] = (
+                    f"{bk_no} {top_b['horse_name']} 膽拖 " + "、".join(pq_legs)
+                )
+
         race["live_odds_meta"] = {
             "available": True,
             "sell_status": r_odds.get("sell_status", ""),
@@ -378,6 +474,42 @@ def enrich_meeting_with_live_odds(
             "place_odds": {str(k): v for k, v in pla_map.items()},
             "value_horses": race_value_horses[:3],
         }
+
+    # Re-build & re-rank Day's Best Bets using live blended probabilities + strict anchor safety
+    if open_races > 0:
+        rebuilt_best: list[dict[str, Any]] = []
+        for r in analyzed.get("races", []):
+            bk = (r.get("recommendations") or {}).get("banker")
+            if not bk:
+                continue
+            eff_wp = float(bk.get("blended_win_prob") or bk.get("win_prob") or 0.0)
+            eff_ent = float(r.get("live_entropy") if r.get("live_entropy") is not None else (r.get("entropy") or 0.92))
+            b_margin = float(bk.get("blended_margin") or 0.0)
+            risk_flags = list(bk.get("anchor_risk_flags") or [])
+            risk_penalty = len(risk_flags) * 10.0
+            conf = round(
+                max(5.0, eff_wp * 100.0 + b_margin * 110.0 + (1.0 - eff_ent) * 35.0 - risk_penalty),
+                1,
+            )
+            rebuilt_best.append(
+                {
+                    "race_no": r["race_no"],
+                    "race_name": r["race_name"],
+                    "post_time": r["post_time"],
+                    "distance": r["distance"],
+                    "race_class": r["race_class"],
+                    "surface": r.get("surface", "草地"),
+                    "pace_type": (r.get("pace") or {}).get("type", ""),
+                    "competitiveness": r.get("competitiveness", "形勢均勻"),
+                    "debutants_count": int(r.get("debutants_count") or 0),
+                    "confidence": conf,
+                    **bk,
+                    "legs_str": (r.get("recommendations") or {}).get("banker_legs_str", ""),
+                    "dark_horse": (r.get("recommendations") or {}).get("dark_horse"),
+                }
+            )
+        rebuilt_best.sort(key=lambda x: (1 if x.get("is_safe_anchor") else 0, x["confidence"]), reverse=True)
+        analyzed["best_bets"] = rebuilt_best
 
     all_value_picks.sort(key=lambda x: x["ev"], reverse=True)
     analyzed["live_odds_summary"] = {
