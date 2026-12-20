@@ -90,7 +90,11 @@ function hydrateAutoLiveOdds() {
 
 async function loadRacingSnapshot() {
   try {
-    const resp = await fetch(`data/racing_snapshot.json?t=${Date.now()}`, { cache: "no-store" });
+    const bust = `t=${Date.now()}&r=${Math.random().toString(36).slice(2, 8)}`;
+    const resp = await fetch(`data/racing_snapshot.json?${bust}`, {
+      cache: "reload",
+      headers: { "Cache-Control": "no-cache, no-store, max-age=0", Pragma: "no-cache" },
+    });
     if (!resp.ok) throw new Error("無法載入賽馬分析快照 (data/racing_snapshot.json)");
     RACING_DATA = await resp.json();
     loadSavedOdds();
@@ -105,13 +109,17 @@ async function loadRacingSnapshot() {
 
 async function reloadRacingSnapshot() {
   await loadRacingSnapshot();
-  showToast("✅ 已重新讀取最新賽馬排位與模型分析！");
+  showToast("✅ 已繞過快取重新讀取最新賽馬排位與模型分析！");
 }
 
 function compBadgeHtml(label) {
   if (!label) return "";
   const cls =
-    label === "重心分明" ? "comp-clear" : label === "混戰場次" ? "comp-open" : "comp-even";
+    label === "重心分明"
+      ? "comp-clear"
+      : (label === "混戰場次" || label === "新馬混戰")
+        ? "comp-open"
+        : "comp-even";
   return `<span class="comp-badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -141,9 +149,13 @@ function renderAll() {
 
   const topB = RACING_DATA.best_bets?.[0];
   if (topB) {
-    document.getElementById("kpi-top-banker").textContent = `R${topB.race_no} #${topB.horse_no} ${topB.horse_name}`;
+    const safePrefix = topB.is_safe_anchor ? "🛡️ " : "⚠️ ";
+    const wpShow = topB.blended_win_prob ?? topB.win_prob;
+    const ppShow = topB.blended_place_prob ?? topB.place_prob;
+    const oddNote = topB.live_win_odds ? ` · 實盤 ${topB.live_win_odds}倍` : "";
+    document.getElementById("kpi-top-banker").textContent = `${safePrefix}R${topB.race_no} #${topB.horse_no} ${topB.horse_name}`;
     document.getElementById("kpi-top-banker-sub").textContent =
-      `獨贏 ${pct(topB.win_prob)} · 位置 ${pct(topB.place_prob)} · 評分 ${topB.score}`;
+      `${topB.is_safe_anchor ? "穩健重心" : "具風險提示"} · 獨贏 ${pct(wpShow)} · 位置 ${pct(ppShow)}${oddNote}`;
   }
 
   // Render race pills
@@ -748,33 +760,49 @@ function renderBestBets() {
     return;
   }
   box.innerHTML = list
-    .map(
-      (b, idx) => `
-      <div class="fixture-card ${idx < 3 ? "has-value" : ""}">
+    .map((b, idx) => {
+      const isSafe = Boolean(b.is_safe_anchor);
+      const flags = b.anchor_risk_flags || [];
+      const wpShow = b.blended_win_prob ?? b.win_prob;
+      const ppShow = b.blended_place_prob ?? b.place_prob;
+      const wpLabel = b.blended_win_prob != null ? "35/65融合獨贏" : "模型獨贏";
+      const liveOddsLine = b.live_win_odds
+        ? ` · 實盤獨贏 <b>${Number(b.live_win_odds).toFixed(1)}</b>${b.live_place_odds ? ` / 位 ${Number(b.live_place_odds).toFixed(1)}` : ""}`
+        : "";
+      const safetyBadge = isSafe
+        ? `<span class="tag tag-emerald">🛡️ 穩健重心（已過風控）</span>`
+        : `<span class="tag tag-rose">⚠️ 具變數（宜輕注／勿重手）</span>`;
+      const flagsHtml = flags.length
+        ? `<div class="tags-row" style="margin-top:2px;">${flags.map((f) => `<span class="tag tag-amber">⚠️ ${esc(f)}</span>`).join("")}</div>`
+        : "";
+      return `
+      <div class="fixture-card ${isSafe ? "has-value" : ""}">
         <div class="fx-head">
-          <div>
+          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
             <span class="league-badge">第 ${b.race_no} 場 · ${esc(b.race_name)}</span>
-            <span style="margin-left:6px;">${esc(b.post_time)} HKT</span>
+            <span>${esc(b.post_time)} HKT</span>
             ${compBadgeHtml(b.competitiveness)}
           </div>
-          <span class="grade-badge ${idx === 0 ? "grade-S" : (idx < 3 ? "grade-A" : "grade-B")}">信心 #${idx + 1}</span>
+          <span class="grade-badge ${isSafe && idx === 0 ? "grade-S" : (isSafe ? "grade-A" : "grade-C")}">${isSafe ? `穩膽 #${idx + 1}` : `參考 #${idx + 1}`}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div>
-            <div style="font-size:18px; font-weight:800; color:var(--gold);">🛡️ #${b.horse_no} ${esc(b.horse_name)}</div>
-            <div class="text-muted" style="font-size:12px;">${b.distance}米 · ${esc(b.race_class)} · ${esc(b.pace_type)}</div>
+            <div style="font-size:17px; font-weight:800; color:${isSafe ? "var(--gold)" : "var(--text)"};">${isSafe ? "🛡️" : "⚠️"} #${b.horse_no} ${esc(b.horse_name)}</div>
+            <div class="text-muted" style="font-size:11.5px;">${b.distance}米 · ${esc(b.race_class)} · ${esc(b.pace_type)}${liveOddsLine}</div>
+            <div style="margin-top:4px;">${safetyBadge}</div>
           </div>
           <div style="text-align:right;">
-            <div class="text-pos" style="font-size:16px; font-weight:800;">獨贏 ${pct(b.win_prob)}</div>
-            <div class="text-muted" style="font-size:12px;">位置 ${pct(b.place_prob)} · 公平 ${b.fair_win_odds}</div>
+            <div class="text-pos" style="font-size:15px; font-weight:800;">${wpLabel} ${pct(wpShow)}</div>
+            <div class="text-muted" style="font-size:11.5px;">位置 ${pct(ppShow)} · 公平 ${b.fair_win_odds}</div>
           </div>
         </div>
+        ${flagsHtml}
         <div class="value-banner neutral">
           <span>🎯 ${esc(b.legs_str)}</span>
           <button type="button" class="btn btn-sm" onclick="selectRace(${b.race_no})">查看全場</button>
         </div>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 }
 
@@ -900,6 +928,229 @@ function renderBacktest() {
       </div>
     </div>
   `;
+}
+
+/* ---------------- Cloudflare Worker Live HKJC Racing Odds (WIN / PLA / 落飛) ---------------- */
+const HKJC_WORKER_STORAGE = "hkjc_worker_proxy_url";
+const HKJC_RACING_PM_POOL_QUERY =
+  "query sp4e_racing_pmPool($date: String, $venueCode: String, $oddsTypes: [OddsType], $raceNo: Int) { " +
+  "raceMeetings(date: $date, venueCode: $venueCode) { " +
+  "pmPools(oddsTypes: $oddsTypes, raceNo: $raceNo) { " +
+  "id status sellStatus oddsType lastUpdateTime oddsLastUpdateTime " +
+  "guarantee minTicketCost name_en name_ch leg { number races } " +
+  "cWinSelections { composite name_ch name_en starters } " +
+  "oddsNodes { combString oddsValue hotFavourite oddsDropValue bankerOdds { combString oddsValue } } } } }";
+
+function getSavedWorkerUrl() {
+  return (localStorage.getItem(HKJC_WORKER_STORAGE) || "").trim().replace(/\/+$/, "");
+}
+
+function refreshRaceWorkerBadge() {
+  const badge = document.getElementById("race-worker-badge");
+  if (!badge) return;
+  badge.textContent = getSavedWorkerUrl() ? "Worker 已連線 ✅" : "設定 Worker";
+}
+
+function toggleRaceWorkerBox(forceOpen = null) {
+  const box = document.getElementById("race-worker-box");
+  if (!box) return;
+  const show = forceOpen !== null ? forceOpen : box.style.display === "none";
+  box.style.display = show ? "block" : "none";
+  if (show) {
+    const inp = document.getElementById("race-worker-url-input");
+    if (inp) inp.value = getSavedWorkerUrl();
+  }
+}
+
+function saveRaceWorkerUrl() {
+  const inp = document.getElementById("race-worker-url-input");
+  const val = (inp?.value || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/.+/.test(val)) {
+    showToast("請輸入有效嘅 Worker 網址（https://...workers.dev）");
+    return;
+  }
+  localStorage.setItem(HKJC_WORKER_STORAGE, val);
+  refreshRaceWorkerBadge();
+  toggleRaceWorkerBox(false);
+  showToast("✅ Worker 網址已儲存（與足球頁共用）！");
+}
+
+function clearRaceWorkerUrl() {
+  localStorage.removeItem(HKJC_WORKER_STORAGE);
+  const inp = document.getElementById("race-worker-url-input");
+  if (inp) inp.value = "";
+  refreshRaceWorkerBadge();
+  showToast("已清除 Worker 網址");
+}
+
+function parseHkjcRacingPmPoolsJS(rawResp) {
+  const meetings = rawResp?.data?.raceMeetings || [];
+  const winOdds = {};
+  const placeOdds = {};
+  const hotFavs = new Set();
+  const oddsDrops = {};
+  let sellStatus = "";
+
+  for (const pool of meetings[0]?.pmPools || []) {
+    const ot = String(pool?.oddsType || "").toUpperCase();
+    if (ot !== "WIN" && ot !== "PLA") continue;
+    if (pool.sellStatus) sellStatus = String(pool.sellStatus);
+    for (const node of pool.oddsNodes || []) {
+      const hno = Number(String(node?.combString || "").replace(/^0+/, ""));
+      const odd = Number(node?.oddsValue);
+      if (!Number.isInteger(hno) || hno < 1 || !Number.isFinite(odd) || odd <= 1.0) continue;
+      if (ot === "WIN") {
+        winOdds[hno] = odd;
+        if (node.hotFavourite) hotFavs.add(hno);
+        const dropV = Number(node.oddsDropValue);
+        if (Number.isFinite(dropV) && dropV > 0) oddsDrops[hno] = dropV;
+      } else {
+        placeOdds[hno] = odd;
+      }
+    }
+  }
+  return {
+    available: Object.keys(winOdds).length >= 2,
+    sellStatus,
+    winOdds,
+    placeOdds,
+    hotFavs,
+    oddsDrops,
+  };
+}
+
+async function fetchLiveRacingOddsFromWorker() {
+  const workerUrl = getSavedWorkerUrl();
+  if (!workerUrl) {
+    toggleRaceWorkerBox(true);
+    showToast("請先貼上你的免費 Cloudflare Worker 網址", 3600);
+    return;
+  }
+  if (!RACING_DATA?.races?.length) {
+    showToast("尚未載入賽馬排位表");
+    return;
+  }
+
+  const m = RACING_DATA.meeting || {};
+  const dateStr = m.date || "";
+  const venueCode = m.venue_code || "";
+  if (!dateStr || !venueCode) {
+    showToast("排位表缺少賽事日期或場地代碼");
+    return;
+  }
+
+  const btn = document.getElementById("btn-race-live-worker");
+  const bar = document.getElementById("race-scan-bar");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 連線馬會實盤中...";
+  }
+  if (bar) {
+    bar.style.display = "block";
+    bar.style.background = "var(--sky-bg)";
+    bar.style.color = "var(--accent)";
+    bar.textContent = `⚡ 正透過 Cloudflare Worker 抓取 ${dateStr} ${m.venue || venueCode} 全部 ${RACING_DATA.races.length} 場馬會實盤獨贏／位置賠率...`;
+  }
+
+  try {
+    const races = RACING_DATA.races;
+    let openRaces = 0;
+
+    // Fetch in polite batches of 3 races concurrently (~1.5-2s total)
+    for (let i = 0; i < races.length; i += 3) {
+      const slice = races.slice(i, i + 3);
+      const batchRes = await Promise.all(
+        slice.map(async (race) => {
+          const resp = await fetch(workerUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              operationName: "sp4e_racing_pmPool",
+              variables: {
+                date: dateStr,
+                venueCode,
+                raceNo: Number(race.race_no),
+                oddsTypes: ["WIN", "PLA"],
+              },
+              query: HKJC_RACING_PM_POOL_QUERY,
+            }),
+          });
+          if (!resp.ok) throw new Error(`Worker HTTP ${resp.status}`);
+          const json = await resp.json();
+          if (json?.errors?.length) {
+            throw new Error(json.errors[0]?.message || "HKJC GraphQL error");
+          }
+          return { race, parsed: parseHkjcRacingPmPoolsJS(json) };
+        })
+      );
+
+      for (const { race, parsed } of batchRes) {
+        if (!parsed.available) continue;
+        openRaces++;
+        const rno = race.race_no;
+        if (!LIVE_ODDS_BY_RACE[rno]) LIVE_ODDS_BY_RACE[rno] = {};
+        for (const [hnoStr, wOdd] of Object.entries(parsed.winOdds)) {
+          LIVE_ODDS_BY_RACE[rno][Number(hnoStr)] = wOdd;
+        }
+        race.live_odds_meta = {
+          available: true,
+          sell_status: parsed.sellStatus,
+          win_odds: parsed.winOdds,
+          place_odds: parsed.placeOdds,
+        };
+        for (const runner of race.runners || []) {
+          const hno = Number(runner.horse_no);
+          runner.live_win_odds = parsed.winOdds[hno] ?? null;
+          runner.live_place_odds = parsed.placeOdds[hno] ?? null;
+          runner.hot_favourite = parsed.hotFavs.has(hno);
+          runner.odds_drop_value = parsed.oddsDrops[hno] ?? null;
+          const baseTags = (runner.tags || []).filter(
+            (t) => !t.text.includes("落飛") && t.text !== "大熱"
+          );
+          if (runner.odds_drop_value && runner.odds_drop_value >= 20) {
+            baseTags.unshift({ text: `🔥 落飛(-${Math.round(runner.odds_drop_value)}%)`, tone: "amber" });
+          } else if (runner.hot_favourite) {
+            baseTags.push({ text: "大熱", tone: "gold" });
+          }
+          runner.tags = baseTags.slice(0, 6);
+        }
+      }
+    }
+
+    persistOdds();
+    if (openRaces > 0) {
+      recomputeBestBetsWithLiveOddsJS();
+    }
+    renderRaceDetail(CURRENT_RACE_NO);
+
+    if (openRaces > 0) {
+      if (bar) {
+        bar.style.background = "var(--emerald-bg)";
+        bar.style.color = "var(--emerald)";
+        bar.textContent = `✅ 馬會實盤更新成功：已即時抓齊 ${openRaces}/${races.length} 場獨贏與位置賠率，並完成 35/65 融合 EV% 與全彩池重算！`;
+      }
+      showToast(`✅ 已即時抓齊 ${openRaces} 場馬會實盤賠率！`);
+    } else {
+      if (bar) {
+        bar.style.background = "var(--amber-bg)";
+        bar.style.color = "var(--gold)";
+        bar.textContent = `ℹ️ 連線正常，但馬會暫未開售 ${dateStr} 賽事獨贏／位置池（通常於賽前一日中午 12:00 開售）。`;
+      }
+      showToast("馬會暫未開售今期彩池，開售後再按即可即時抓取！", 3800);
+    }
+  } catch (e) {
+    if (bar) {
+      bar.style.background = "var(--rose-bg)";
+      bar.style.color = "var(--rose)";
+      bar.textContent = `❌ 抓取馬會實盤失敗：${e.message}`;
+    }
+    showToast(`抓取失敗：${e.message}`, 4200);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⚡ 2秒抓馬會實盤";
+    }
+  }
 }
 
 /* ---------------- HKJC Racing Screenshot OCR (Shares OpenRouter Key with Football) ---------------- */
@@ -1138,7 +1389,108 @@ async function handleRaceScreenshot(ev) {
   }
 }
 
+function recomputeBestBetsWithLiveOddsJS() {
+  if (!RACING_DATA?.races?.length) return;
+  const rebuilt = [];
+  for (const race of RACING_DATA.races) {
+    const runners = race.runners || [];
+    if (!runners.length) continue;
+    const oddsMap = LIVE_ODDS_BY_RACE[race.race_no] || {};
+    const liveMap = computeBlendedMarketForRace(race);
+    const hasOdds = Object.keys(liveMap).length >= 2;
+
+    const rawBp = runners.map((r) => (liveMap[r.horse_no]?.blended ?? r.win_prob ?? 0.05));
+    const bpSum = rawBp.reduce((a, b) => a + b, 0) || 1;
+    const normBp = rawBp.map((p) => p / bpSum);
+    const liveEnt =
+      normBp.length > 1
+        ? -normBp.reduce((acc, p) => acc + p * Math.log(Math.max(p, 1e-12)), 0) / Math.log(normBp.length)
+        : 0;
+
+    const enriched = runners.map((r, i) => ({ ...r, _nbp: normBp[i] }));
+    enriched.sort((a, b) => b._nbp - a._nbp);
+    const top = enriched[0];
+    const sec = enriched[1];
+
+    const oddsSorted = Object.entries(oddsMap)
+      .filter(([, o]) => Number(o) > 1.0)
+      .sort((a, b) => Number(a[1]) - Number(b[1]))
+      .map(([k]) => Number(k));
+    const bkNo = Number(top.horse_no);
+    const bkOdd = oddsMap[bkNo] || top.live_win_odds || null;
+    const bkPlaOdd = top.live_place_odds || null;
+    const mktRank = oddsSorted.includes(bkNo) ? oddsSorted.indexOf(bkNo) + 1 : 99;
+    const bMargin = top._nbp - (sec ? sec._nbp : 0);
+
+    const flags = [];
+    const starts = Number(top.starts_count ?? (top.last6 || []).length);
+    const debutants = Number(race.debutants_count ?? runners.filter((x) => !(x.last6 || []).length).length);
+    if (starts < 3) flags.push(`少賽經驗（僅跑${starts}仗）`);
+    if (debutants >= 3) flags.push(`同場${debutants}匹初出新馬（未露底混戰）`);
+    if (race.surface === "全天候跑道" && top.is_awt_debut) flags.push("首戰泥地無同場地實績");
+    if (top.post_win_heavy_weight) flags.push("上仗贏馬後負重磅／大幅加分");
+    if (liveEnt >= 0.945) flags.push("實盤混戰（多匹勢均力敵）");
+    if (hasOdds && (mktRank > 2 || (bkOdd && bkOdd >= 6.5))) {
+      flags.push(bkOdd ? `市場未完全認同（實盤第${mktRank}熱 @${Number(bkOdd).toFixed(1)}倍）` : "市場未確認");
+    }
+
+    const marketAgrees = !hasOdds || (mktRank <= 2 && bkOdd && bkOdd < 6.5);
+    const isSafe = flags.length === 0 && marketAgrees && top._nbp >= 0.20 && bMargin >= 0.04;
+    const conf = Math.max(5, +(top._nbp * 100 + bMargin * 110 + (1 - liveEnt) * 35 - flags.length * 10).toFixed(1));
+    const legs = enriched.slice(1, 4).map((x) => `${x.horse_no} ${x.horse_name}`).join("、");
+
+    const bkObj = {
+      horse_no: bkNo,
+      horse_name: top.horse_name,
+      score: top.score,
+      win_prob: top.win_prob,
+      place_prob: top.place_prob,
+      blended_win_prob: +top._nbp.toFixed(4),
+      blended_place_prob: top.blended_place_prob ?? top.place_prob,
+      live_win_odds: bkOdd,
+      live_place_odds: bkPlaOdd,
+      fair_win_odds: +(1 / Math.max(top._nbp, 0.005)).toFixed(1),
+      margin_over_2nd: +(top.score - (sec ? sec.score : 0)).toFixed(1),
+      starts_count: starts,
+      is_safe_anchor: isSafe,
+      anchor_risk_flags: flags,
+    };
+    if (race.recommendations) {
+      race.recommendations.banker = bkObj;
+      race.recommendations.banker_legs_str = `${bkNo} ${top.horse_name} 膽拖 ${legs}`;
+    }
+    rebuilt.push({
+      race_no: race.race_no,
+      race_name: race.race_name,
+      post_time: race.post_time,
+      distance: race.distance,
+      race_class: race.race_class,
+      pace_type: race.pace?.type || "",
+      competitiveness: race.competitiveness || "形勢均勻",
+      confidence: conf,
+      ...bkObj,
+      legs_str: `${bkNo} ${top.horse_name} 膽拖 ${legs}`,
+    });
+  }
+  rebuilt.sort((a, b) => (b.is_safe_anchor ? 1 : 0) - (a.is_safe_anchor ? 1 : 0) || b.confidence - a.confidence);
+  RACING_DATA.best_bets = rebuilt;
+
+  const topB = rebuilt[0];
+  if (topB) {
+    const safePrefix = topB.is_safe_anchor ? "🛡️ " : "⚠️ ";
+    const wpShow = topB.blended_win_prob ?? topB.win_prob;
+    const ppShow = topB.blended_place_prob ?? topB.place_prob;
+    const oddNote = topB.live_win_odds ? ` · 實盤 ${topB.live_win_odds}倍` : "";
+    const el1 = document.getElementById("kpi-top-banker");
+    const el2 = document.getElementById("kpi-top-banker-sub");
+    if (el1) el1.textContent = `${safePrefix}R${topB.race_no} #${topB.horse_no} ${topB.horse_name}`;
+    if (el2) el2.textContent = `${topB.is_safe_anchor ? "穩健重心" : "具風險提示"} · 獨贏 ${pct(wpShow)} · 位置 ${pct(ppShow)}${oddNote}`;
+  }
+  renderBestBets();
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+  refreshRaceWorkerBadge();
   refreshRaceKeyBadge();
   loadRacingSnapshot();
 });
