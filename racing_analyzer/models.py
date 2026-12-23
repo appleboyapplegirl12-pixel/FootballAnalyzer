@@ -8,6 +8,12 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from data_fetcher import parse_running_style_and_kick
+from weather_track import (
+    classify_going_condition,
+    compile_weather_track_summary,
+    get_course_spec,
+    is_affected_going_label,
+)
 
 DEFAULT_WEIGHTS: dict[str, float] = {
     "form": 0.22,
@@ -136,6 +142,9 @@ def build_history_stats(results: list[dict[str, Any]]) -> dict[str, Any]:
             "date": r.get("date", ""),
             "venue_code": vc,
             "surface": surf,
+            "track": r.get("track") or "",
+            "going": r.get("going") or "",
+            "affected_going": is_affected_going_label(r.get("going")),
             "distance": r.get("distance"),
             "place": pla,
             "field_size": fs,
@@ -465,14 +474,17 @@ def _score_draw_bias(
     distance: int,
     draw: int,
     field_size: int,
+    wetness_level: int = 0,
 ) -> tuple[float, str | None]:
     """
-    HKJC venue x surface x rail-course (A/B/C/C+3) x distance draw bias score (0-100, 50 = neutral).
+    HKJC venue x surface x rail-course (A/B/C/C+3) x distance x going draw bias score (0-100, 50 = neutral).
     """
     rel = (draw - 1) / max(1, field_size - 1)  # 0.0 = rail (draw 1), 1.0 = widest draw
     trk_upper = (track or "").upper()
     # Narrower C / C+3 turf rail settings magnify inside-draw advantage around bends
     rail_mult = 1.18 if trk_upper.startswith("C") else (1.07 if trk_upper.startswith("B") else 1.0)
+    # Soft/yielding turf slightly moderates extreme rail bias as inside ground chops up
+    turf_wet_mult = 0.88 if (surface != "全天候跑道" and wetness_level >= 2) else 1.0
 
     # Sha Tin 1000m straight course: OUTSIDE draws strongly favored!
     if venue_code == "ST" and surface == "草地" and distance == 1000:
@@ -486,7 +498,7 @@ def _score_draw_bias(
     # Happy Valley: tight turns -> INNER draws strongly favored (especially C / C+3)!
     if venue_code == "HV":
         base_strength = 40.0 if distance in (1000, 1200, 1650) else 28.0
-        strength = base_strength * rail_mult
+        strength = base_strength * rail_mult * turf_wet_mult
         score = (50.0 + strength * 0.54) - rel * strength
         if draw <= 4:
             lbl = f"谷草{trk_upper}有利內檔" if trk_upper.startswith("C") else "谷草有利內檔"
@@ -495,19 +507,20 @@ def _score_draw_bias(
             return _clamp(score, 18, 92), "谷草大外檔蝕"
         return _clamp(score, 18, 92), None
 
-    # Sha Tin All-Weather Track (AWT): inner-to-mid draws favored in 1200m/1650m
+    # Sha Tin All-Weather Track (AWT): inner-to-mid draws favored; wet AWT magnifies inner/front edge
     if surface == "全天候跑道":
-        strength = 28.0 if distance <= 1650 else 18.0
+        wet_awt_mult = 1.15 if wetness_level >= 1 else 1.0
+        strength = (28.0 if distance <= 1650 else 18.0) * wet_awt_mult
         score = (50.0 + strength * 0.45) - rel * strength
         if draw <= 4:
-            return _clamp(score, 24, 84), "泥地有利內檔"
+            return _clamp(score, 22, 86), ("濕泥有利內檔" if wetness_level >= 1 else "泥地有利內檔")
         if draw >= max(11, field_size - 1):
-            return _clamp(score, 24, 84), "泥地外檔蝕位"
-        return _clamp(score, 24, 84), None
+            return _clamp(score, 22, 86), ("濕泥外檔蝕位" if wetness_level >= 1 else "泥地外檔蝕位")
+        return _clamp(score, 22, 86), None
 
     # Sha Tin Turf turns: moderate inner-to-mid advantage, amplified on C / C+3
     base_strength = 28.0 if distance in (1200, 1600, 1800) else (22.0 if distance <= 1400 else 16.0)
-    strength = base_strength * rail_mult
+    strength = base_strength * rail_mult * turf_wet_mult
     score = (50.0 + strength * 0.45) - rel * strength
     if draw <= 4 and distance <= 1800:
         return _clamp(score, 22, 86), "有利內檔"
@@ -709,17 +722,90 @@ def blend_with_market_odds(
     return out
 
 
+def _build_race_track_profile(
+    race: dict[str, Any],
+    weather_track: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build per-race track geometry, going classification, wetness level, and wind impact profile."""
+    venue_code = (race.get("venue_code") or "ST").upper()
+    surface = race.get("surface") or "草地"
+    track = race.get("track") or ("AWT" if surface == "全天候跑道" else "A")
+    distance = int(race.get("distance") or 1200)
+
+    spec = get_course_spec(venue_code, surface, track)
+    wt_weather = (weather_track or {}).get("weather") or {}
+    wt_track = (weather_track or {}).get("track") or {}
+
+    raw_going = (race.get("going") or "").strip()
+    if not raw_going:
+        if surface == "全天候跑道":
+            cand = str(wt_track.get("awt_going") or "")
+        else:
+            cand = str(wt_track.get("turf_going") or "")
+        if cand and "待掛牌" not in cand:
+            raw_going = cand
+
+    going_info = classify_going_condition(
+        raw_going,
+        surface=surface,
+        penetrometer=wt_track.get("penetrometer") if surface != "全天候跑道" else None,
+        clegg_hammer=wt_track.get("clegg_hammer") if surface == "全天候跑道" else None,
+        rain_prob_pct=wt_weather.get("rain_prob_pct"),
+        rain_mm_window=wt_weather.get("rain_window_mm"),
+        rain_mm_24h=wt_weather.get("rain_24h_mm"),
+        has_rain_warning=bool(wt_weather.get("has_rain_or_storm_warning")),
+    )
+
+    wind_effect = str(wt_weather.get("wind_effect") or "")
+    wind_impact_level = int(wt_weather.get("wind_impact_level") or 0)
+    wind_note = str(wt_weather.get("wind_note") or "")
+
+    notes: list[str] = [spec["bias_summary"]]
+    if going_info["is_wet_awt"]:
+        notes.append("泥地偏濕／濕慢地：前領及內檔馬着數擴大，後上馬受踢泥影響")
+    elif going_info["wetness_level"] >= 2:
+        notes.append("草地變化地／偏軟：體力消耗加快，優先參考變化地有實績馬匹")
+    elif going_info["weather_rain_alert"]:
+        notes.append(going_info["weather_rain_alert"])
+    if wind_impact_level >= 1 and wind_note and (distance <= 1400 or venue_code == "ST"):
+        notes.append(wind_note)
+
+    return {
+        "course_label": spec["label"],
+        "width_m": spec["width_m"],
+        "straight_m": spec["straight_m"],
+        "rail_shift_m": spec["rail_shift_m"],
+        "narrowness": spec["narrowness"],
+        "going_label": going_info["going_label"],
+        "going_source": going_info["going_source"],
+        "going_tone": going_info["tone"],
+        "going_category": going_info["category"],
+        "wetness_level": going_info["wetness_level"],
+        "is_affected_going": going_info["is_affected_going"],
+        "is_wet_awt": going_info["is_wet_awt"],
+        "penetrometer": wt_track.get("penetrometer") if surface != "全天候跑道" else None,
+        "clegg_hammer": wt_track.get("clegg_hammer") if surface == "全天候跑道" else None,
+        "wind_effect": wind_effect,
+        "wind_impact_level": wind_impact_level,
+        "wind_note": wind_note,
+        "has_rain_or_storm_warning": bool(wt_weather.get("has_rain_or_storm_warning")),
+        "bias_note": "；".join(notes),
+    }
+
+
 def analyze_race(
     race: dict[str, Any],
     hist_stats: dict[str, Any],
     weights: dict[str, float] | None = None,
     beta: float = DEFAULT_BETA,
+    weather_track: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score every runner in one HKJC race and output Win/Place/Quinella/QP predictions + Pace Map."""
     runners = race.get("runners", [])
     n = len(runners)
+    track_profile = _build_race_track_profile(race, weather_track)
     if n == 0:
-        return {**race, "runners": [], "pace": {}, "recommendations": {}}
+        return {**race, "track_profile": track_profile, "runners": [], "pace": {}, "recommendations": {}}
 
     w_cfg = dict(DEFAULT_WEIGHTS)
     if weights:
@@ -848,12 +934,21 @@ def analyze_race(
                 if combo["top3_rate"] >= 0.42:
                     tags.append({"text": "騎練合拍", "tone": "gold"})
 
-        # Factor 5: Venue x Surface x Rail x Distance Draw Bias
-        draw_s, draw_tag = _score_draw_bias(venue_code, surface, track, distance, r["draw"], n)
+        # Factor 5: Venue x Surface x Rail x Distance x Going Draw Bias
+        wetness_lvl = int(track_profile["wetness_level"])
+        draw_s, draw_tag = _score_draw_bias(
+            venue_code,
+            surface,
+            track,
+            distance,
+            r["draw"],
+            n,
+            wetness_level=wetness_lvl,
+        )
         if draw_tag:
             tags.append({"text": draw_tag, "tone": "emerald" if ("有利" in draw_tag or "着數" in draw_tag) else "rose"})
 
-        # Factor 6: Pace Fit + Closing Kick
+        # Factor 6: Pace Fit + Closing Kick + Wet-Track / Wind Pace Adjustments
         pace_s = 50.0
         if pace_type == "偏慢步速":
             if style == "領放":
@@ -879,6 +974,34 @@ def analyze_race(
                 tags.append({"text": "末段強勁", "tone": "sky"})
             elif style == "跟前" and r["draw"] <= 5:
                 pace_s = 56.0
+
+        # Track & weather pace interactions (bounded to preserve Log-Loss calibration)
+        if track_profile["is_wet_awt"]:
+            if style == "領放":
+                pace_s = _clamp(pace_s + 5.5, 20.0, 92.0)
+                tags.append({"text": "濕泥利放頭", "tone": "emerald"})
+            elif style == "跟前":
+                pace_s = _clamp(pace_s + 3.5, 20.0, 92.0)
+            elif style == "後上":
+                pace_s = _clamp(pace_s - 4.5, 20.0, 92.0)
+                tags.append({"text": "濕泥不利後上", "tone": "rose"})
+        else:
+            if wetness_lvl >= 2:
+                if style == "領放":
+                    pace_s = _clamp(pace_s - 2.5, 20.0, 92.0)
+                elif style in ("跟前", "居中"):
+                    pace_s = _clamp(pace_s + 1.5, 20.0, 92.0)
+            if distance <= 1400 and int(track_profile["wind_impact_level"]) >= 2:
+                if track_profile["wind_effect"] == "直路逆風":
+                    if style == "領放":
+                        pace_s = _clamp(pace_s - 3.5, 20.0, 92.0)
+                        tags.append({"text": "強逆風考驗", "tone": "amber"})
+                    elif style in ("居中", "後上"):
+                        pace_s = _clamp(pace_s + 2.5, 20.0, 92.0)
+                elif track_profile["wind_effect"] == "直路順風":
+                    if style == "領放":
+                        pace_s = _clamp(pace_s + 3.0, 20.0, 92.0)
+                        tags.append({"text": "順風利帶放", "tone": "sky"})
 
         # Factor 7: True Effective Weight Carried (handicap - claim vs field mean)
         w_diff = avg_eff_weight - eff_w  # lighter carried weight = positive
@@ -924,6 +1047,25 @@ def analyze_race(
                 if len(turf_runs) >= 2:
                     speed_s = _clamp(speed_s - 5.5, 20.0, 96.0)
                 tags.append({"text": "⚠️ 首戰泥地", "tone": "rose"})
+
+        # Wet / rain-affected Going proven record check
+        is_wet_unproven = False
+        if wetness_lvl >= 1:
+            wet_runs = [x for x in past_runs if x.get("affected_going")]
+            wet_top3 = sum(1 for x in wet_runs if (x.get("place") or 99) <= 3)
+            wet_top5 = sum(1 for x in wet_runs if (x.get("place") or 99) <= 5)
+            wet_scale = 1.0 if wetness_lvl >= 2 else 0.6
+            if wet_top3 >= 1:
+                speed_s = _clamp(speed_s + min(10.0, (5.5 + wet_top3 * 2.0) * wet_scale), 20.0, 96.0)
+                tags.insert(0, {"text": "🌧️ 變化地有實績", "tone": "emerald"})
+            elif len(wet_runs) >= 2 and wet_top5 == 0:
+                speed_s = _clamp(speed_s - 5.0 * wet_scale, 20.0, 96.0)
+                tags.insert(0, {"text": "變化地戰績弱", "tone": "rose"})
+            elif len(wet_runs) == 0 and wetness_lvl >= 2:
+                is_wet_unproven = True
+                if len(past_runs) >= 2:
+                    speed_s = _clamp(speed_s - 2.5, 20.0, 96.0)
+                    tags.insert(0, {"text": "變化地未經考驗", "tone": "amber"})
 
         if past_runs and past_runs[-1].get("distance"):
             dist_delta = abs(int(past_runs[-1]["distance"]) - distance)
@@ -985,6 +1127,7 @@ def analyze_race(
                 "effective_weight": eff_w,
                 "starts_count": starts_count,
                 "is_awt_debut": is_awt_debut,
+                "is_wet_unproven": is_wet_unproven,
                 "post_win_heavy_weight": post_win_heavy_weight,
                 "style": style,
                 "late_kick": late_kick,
@@ -1056,6 +1199,10 @@ def analyze_race(
             anchor_risk_flags.append(f"同場{debutants_count}匹初出新馬（未露底混戰）")
         if surface == "全天候跑道" and banker.get("is_awt_debut"):
             anchor_risk_flags.append("首戰泥地無同場地實績")
+        if int(track_profile["wetness_level"]) >= 2 and banker.get("is_wet_unproven"):
+            anchor_risk_flags.append("變化地／大雨變數（重心膽未有濕地實績）")
+        if track_profile.get("has_rain_or_storm_warning"):
+            anchor_risk_flags.append("天文台暴雨／風暴警告生效（臨場場地變數高）")
         if banker.get("post_win_heavy_weight"):
             anchor_risk_flags.append("上仗贏馬後負重磅／大幅加分")
         if competitiveness in ("混戰場次", "新馬混戰") and not any("初出新馬" in x for x in anchor_risk_flags):
@@ -1081,6 +1228,8 @@ def analyze_race(
 
     return {
         **race,
+        "going": track_profile["going_label"],
+        "track_profile": track_profile,
         "field_size": n,
         "debutants_count": debutants_count,
         "place_spots": place_spots,
@@ -1130,12 +1279,30 @@ def analyze_full_meeting(
     recent_results: list[dict[str, Any]],
     weights: dict[str, float] | None = None,
     beta: float = DEFAULT_BETA,
+    weather_track: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze every race in the upcoming HKJC meeting and compile Day's Best Bets."""
     hist_stats = build_history_stats(recent_results)
+    races_raw = meeting_data.get("races", [])
+    m_info = meeting_data.get("meeting", {}) or {}
+
+    if weather_track is None:
+        turf_trks = [r.get("track") for r in races_raw if r.get("surface") != "全天候跑道" and r.get("track")]
+        dom_trk = turf_trks[0] if turf_trks else ("AWT" if any(r.get("surface") == "全天候跑道" for r in races_raw) else "A")
+        effective_wt = compile_weather_track_summary(
+            venue_code=m_info.get("venue_code") or "ST",
+            meeting_date=m_info.get("date") or "",
+            dominant_track=dom_trk,
+            has_awt_races=any(r.get("surface") == "全天候跑道" for r in races_raw),
+            racecard_turf_going=next((r.get("going") for r in races_raw if r.get("surface") != "全天候跑道" and r.get("going")), ""),
+            racecard_awt_going=next((r.get("going") for r in races_raw if r.get("surface") == "全天候跑道" and r.get("going")), ""),
+        )
+    else:
+        effective_wt = weather_track
+
     analyzed_races = [
-        analyze_race(r, hist_stats, weights=weights, beta=beta)
-        for r in meeting_data.get("races", [])
+        analyze_race(r, hist_stats, weights=weights, beta=beta, weather_track=effective_wt)
+        for r in races_raw
     ]
     analyzed_races.sort(key=lambda x: x["race_no"])
 
@@ -1160,6 +1327,7 @@ def analyze_full_meeting(
                 "distance": r["distance"],
                 "race_class": r["race_class"],
                 "surface": r.get("surface", "草地"),
+                "going": r.get("going", ""),
                 "pace_type": r["pace"]["type"],
                 "competitiveness": r.get("competitiveness", "形勢均勻"),
                 "debutants_count": int(r.get("debutants_count") or 0),
@@ -1173,8 +1341,9 @@ def analyze_full_meeting(
 
     return {
         "ok": True,
-        "model_version": "v2.1 (Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
-        "meeting": meeting_data.get("meeting", {}),
+        "model_version": "v2.2 (Weather & Track Conditions + Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
+        "meeting": m_info,
+        "weather_track": effective_wt,
         "history_summary": {
             "total_starts": len(recent_results),
             "meetings_analyzed": len({x["date"] for x in recent_results}),

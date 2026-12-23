@@ -189,6 +189,7 @@ def run_walkforward_backtest(
                     "venue_code": sample.get("venue_code") or "HK",
                     "surface": sample.get("surface") or "草地",
                     "track": sample.get("track") or "草地",
+                    "going": sample.get("going") or "",
                     "distance": int(sample.get("distance") or 1200),
                     "race_class": sample.get("race_class") or "",
                     "rating_band": sample.get("rating_band") or "",

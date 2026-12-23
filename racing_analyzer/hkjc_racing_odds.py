@@ -422,6 +422,11 @@ def enrich_meeting_with_live_odds(
                 risk_flags.append(f"同場{debutants_cnt}匹初出新馬（未露底混戰）")
             if race.get("surface") == "全天候跑道" and top_b.get("is_awt_debut"):
                 risk_flags.append("首戰泥地無同場地實績")
+            tp = race.get("track_profile") or {}
+            if int(tp.get("wetness_level") or 0) >= 2 and top_b.get("is_wet_unproven"):
+                risk_flags.append("變化地／大雨變數（重心膽未有濕地實績）")
+            if tp.get("has_rain_or_storm_warning"):
+                risk_flags.append("天文台暴雨／風暴警告生效（臨場場地變數高）")
             if top_b.get("post_win_heavy_weight"):
                 risk_flags.append("上仗贏馬後負重磅／大幅加分")
             if live_entropy >= 0.945:
@@ -499,6 +504,7 @@ def enrich_meeting_with_live_odds(
                     "distance": r["distance"],
                     "race_class": r["race_class"],
                     "surface": r.get("surface", "草地"),
+                    "going": r.get("going", ""),
                     "pace_type": (r.get("pace") or {}).get("type", ""),
                     "competitiveness": r.get("competitiveness", "形勢均勻"),
                     "debutants_count": int(r.get("debutants_count") or 0),

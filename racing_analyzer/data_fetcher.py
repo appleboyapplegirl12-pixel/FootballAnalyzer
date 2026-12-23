@@ -42,15 +42,18 @@ RESULTS_URL = "https://racing.hkjc.com/racing/information/Chinese/Racing/LocalRe
 GOING_KEYWORDS = (
     "好至快地",
     "好至黏地",
+    "黏至軟地",
     "好地",
     "快地",
     "黏地",
-    "黏至軟地",
     "軟地",
     "大爛地",
     "濕慢地",
     "濕快地",
     "正常場地",
+    "慢地",
+    "封地",
+    "濕地",
 )
 
 
@@ -734,13 +737,25 @@ def fetch_recent_results(
 
 
 def refresh_racing_data(max_meetings: int = 16) -> dict[str, Any]:
-    """Fetch upcoming HKJC meeting race cards + recent official results and cache to data/."""
+    """Fetch upcoming HKJC meeting race cards + recent official results + weather/track and cache to data/."""
     _require_scraping_deps()
+    from weather_track import fetch_meeting_weather_and_track, save_weather_track_cache
+
     sess = requests.Session()
     meeting_data = fetch_upcoming_meeting(session=sess)
     results_data = fetch_recent_results(max_meetings=max_meetings, session=sess)
 
+    weather_track_data: dict[str, Any] | None = None
     if meeting_data.get("ok") and meeting_data.get("races"):
+        try:
+            weather_track_data = fetch_meeting_weather_and_track(
+                meeting_data.get("meeting", {}),
+                meeting_data.get("races", []),
+                session=sess,
+            )
+            save_weather_track_cache(weather_track_data)
+        except Exception:
+            weather_track_data = None
         with open(DATA_DIR / "racecard.json", "w", encoding="utf-8") as f:
             json.dump(meeting_data, f, ensure_ascii=False, indent=2)
 
@@ -756,6 +771,7 @@ def refresh_racing_data(max_meetings: int = 16) -> dict[str, Any]:
         "runners_count": sum(len(r.get("runners", [])) for r in meeting_data.get("races", [])),
         "history_starts": len(results_data),
         "history_meetings": len({x["date"] for x in results_data}),
+        "weather_track_ok": bool(weather_track_data and weather_track_data.get("ok")),
     }
     with open(DATA_DIR / "meta.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)

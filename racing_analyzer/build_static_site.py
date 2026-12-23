@@ -22,6 +22,12 @@ from hkjc_racing_odds import (
     save_live_odds_cache,
 )
 from models import analyze_full_meeting
+from weather_track import (
+    compile_weather_track_summary,
+    fetch_meeting_weather_and_track,
+    load_weather_track_cache,
+    save_weather_track_cache,
+)
 
 
 def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: int = 16) -> dict[str, Any]:
@@ -36,14 +42,39 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
 
     racecard = load_racecard()
     results = load_recent_results()
-    analyzed = analyze_full_meeting(racecard, results)
 
-    # Fetch or load live HKJC WIN/PLA odds (non-blocking if pools haven't opened yet)
-    live_odds_payload: dict[str, Any] | None = None
     meeting = racecard.get("meeting") or {}
     m_date = meeting.get("date") or ""
     m_venue = meeting.get("venue_code") or ""
     race_nos = [int(r["race_no"]) for r in racecard.get("races", [])]
+
+    weather_track_payload = load_weather_track_cache()
+    if refresh and (not weather_track_payload or weather_track_payload.get("meeting_date") != m_date):
+        try:
+            print(f"正在抓取天文台／Open-Meteo 馬場天氣與馬會賽道狀況 ({m_date} {m_venue})...")
+            weather_track_payload = fetch_meeting_weather_and_track(meeting, racecard.get("races", []))
+            save_weather_track_cache(weather_track_payload)
+        except Exception as exc:
+            print(f"天氣／賽道資料抓取略過（使用賽道規格庫）：{exc}")
+
+    # Guarantee structured track specs even in offline/cached builds
+    if not weather_track_payload or weather_track_payload.get("meeting_date") != m_date:
+        races_list = racecard.get("races", [])
+        turf_trks = [r.get("track") for r in races_list if r.get("surface") != "全天候跑道" and r.get("track")]
+        dom_trk = turf_trks[0] if turf_trks else ("AWT" if any(r.get("surface") == "全天候跑道" for r in races_list) else "A")
+        weather_track_payload = compile_weather_track_summary(
+            venue_code=m_venue or "ST",
+            meeting_date=m_date,
+            dominant_track=dom_trk,
+            has_awt_races=any(r.get("surface") == "全天候跑道" for r in races_list),
+            racecard_turf_going=next((r.get("going") for r in races_list if r.get("surface") != "全天候跑道" and r.get("going")), ""),
+            racecard_awt_going=next((r.get("going") for r in races_list if r.get("surface") == "全天候跑道" and r.get("going")), ""),
+        )
+
+    analyzed = analyze_full_meeting(racecard, results, weather_track=weather_track_payload)
+
+    # Fetch or load live HKJC WIN/PLA odds (non-blocking if pools haven't opened yet)
+    live_odds_payload: dict[str, Any] | None = None
 
     if refresh and m_date and m_venue and race_nos:
         try:
