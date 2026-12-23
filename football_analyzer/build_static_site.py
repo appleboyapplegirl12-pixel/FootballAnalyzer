@@ -133,6 +133,13 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
                 "cf5": ts["cf5"],
                 "ca5": ts["ca5"],
                 "co95_rate10": ts["co95_rate10"],
+                "ht_att": round(analyzer.halftime.attack.get(t, 1.0), 4) if analyzer.halftime.is_fitted else None,
+                "ht_def": round(analyzer.halftime.defense.get(t, 1.0), 4) if analyzer.halftime.is_fitted else None,
+                "ht_gf5": ts.get("ht_gf5"),
+                "ht_ga5": ts.get("ht_ga5"),
+                "ht_o05_rate10": ts.get("ht_o05_rate10"),
+                "ht_o15_rate10": ts.get("ht_o15_rate10"),
+                "ht_goal_share": ts.get("ht_goal_share"),
             }
 
         # Compact H2H map for active teams
@@ -151,6 +158,10 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             "avg_home_corners": round(analyzer.corners.avg_home_corners, 4) if analyzer.corners.is_fitted else None,
             "avg_away_corners": round(analyzer.corners.avg_away_corners, 4) if analyzer.corners.is_fitted else None,
             "corner_r": analyzer.corners.dispersion_r,
+            "ht_fitted": analyzer.halftime.is_fitted,
+            "avg_ht_home_goals": round(analyzer.halftime.avg_ht_home_goals, 4) if analyzer.halftime.is_fitted else None,
+            "avg_ht_away_goals": round(analyzer.halftime.avg_ht_away_goals, 4) if analyzer.halftime.is_fitted else None,
+            "ht_rho": analyzer.halftime.rho,
             "teams": team_details,
             "h2h": h2h_map,
         }
@@ -194,6 +205,12 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
             corner_line=fx.get("corner_line"),
             odds_co=fx.get("odds_co"),
             odds_cu=fx.get("odds_cu"),
+            odds_ht_h=fx.get("odds_ht_h"),
+            odds_ht_d=fx.get("odds_ht_d"),
+            odds_ht_a=fx.get("odds_ht_a"),
+            ht_ou_line=fx.get("ht_ou_line"),
+            odds_ht_o=fx.get("odds_ht_o"),
+            odds_ht_u=fx.get("odds_ht_u"),
             match_date=fx.get("date"),
         )
         item_obj = {
@@ -215,6 +232,12 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
                 "CORNER_LINE": fx.get("corner_line"),
                 "CO": fx.get("odds_co"),
                 "CU": fx.get("odds_cu"),
+                "HT_H": fx.get("odds_ht_h"),
+                "HT_D": fx.get("odds_ht_d"),
+                "HT_A": fx.get("odds_ht_a"),
+                "HT_OU_LINE": fx.get("ht_ou_line"),
+                "HT_O": fx.get("odds_ht_o"),
+                "HT_U": fx.get("odds_ht_u"),
             },
             "analysis": an,
         }

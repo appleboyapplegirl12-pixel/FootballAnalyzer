@@ -450,6 +450,312 @@ class CornerNegBinModel:
         }
 
 
+class HalfTimePoissonModel:
+    """Time-decayed First-Half Dixon-Coles Poisson model trained on HTHG/HTAG (with FT-xG fallback)."""
+
+    def __init__(
+        self,
+        decay_rate: float = 0.0040,
+        rho: float = -0.10,
+        reg_strength: float = 4.0,
+        max_goals: int = 4,
+        recent5_weight: float = 0.45,
+    ):
+        self.decay_rate = decay_rate
+        self.rho = rho
+        self.reg_strength = reg_strength
+        self.max_goals = max_goals
+        self.recent5_weight = recent5_weight
+        self.is_fitted: bool = False
+        self.avg_ht_home_goals: float = 0.67
+        self.avg_ht_away_goals: float = 0.52
+        self.attack: dict[str, float] = {}
+        self.defense: dict[str, float] = {}
+
+    def fit(self, df: pd.DataFrame, ref_date: pd.Timestamp | None = None) -> "HalfTimePoissonModel":
+        if df.empty or "HTHG" not in df.columns or "HTAG" not in df.columns:
+            self.is_fitted = False
+            return self
+        hdf = df.dropna(subset=["HTHG", "HTAG"]).copy()
+        if len(hdf) < 30:
+            self.is_fitted = False
+            return self
+
+        ref = ref_date or hdf["Date"].max()
+        days_ago = np.maximum(0.0, (ref - hdf["Date"]).dt.days.to_numpy(dtype=float))
+        weights = np.exp(-self.decay_rate * days_ago)
+        w_sum = float(weights.sum())
+        if w_sum <= 0:
+            weights = np.ones(len(hdf), dtype=float)
+            w_sum = float(len(hdf))
+
+        hhg = hdf["HTHG"].to_numpy(dtype=float)
+        hag = hdf["HTAG"].to_numpy(dtype=float)
+        self.avg_ht_home_goals = _clamp(float(np.sum(weights * hhg) / w_sum), 0.35, 1.25)
+        self.avg_ht_away_goals = _clamp(float(np.sum(weights * hag) / w_sum), 0.25, 1.05)
+
+        teams = sorted(set(hdf["HomeTeam"].unique()) | set(hdf["AwayTeam"].unique()))
+        t2i = {t: i for i, t in enumerate(teams)}
+        n = len(teams)
+        h_idx = hdf["HomeTeam"].map(t2i).to_numpy(dtype=int)
+        a_idx = hdf["AwayTeam"].map(t2i).to_numpy(dtype=int)
+
+        att = np.ones(n, dtype=float)
+        defn = np.ones(n, dtype=float)
+        reg = self.reg_strength
+
+        for _ in range(28):
+            num_att = np.full(n, reg, dtype=float)
+            den_att = np.full(n, reg, dtype=float)
+            np.add.at(num_att, h_idx, weights * hhg)
+            np.add.at(den_att, h_idx, weights * self.avg_ht_home_goals * defn[a_idx])
+            np.add.at(num_att, a_idx, weights * hag)
+            np.add.at(den_att, a_idx, weights * self.avg_ht_away_goals * defn[h_idx])
+            att_new = np.clip(num_att / np.maximum(den_att, 1e-6), 0.45, 2.25)
+            att_new /= np.mean(att_new)
+
+            num_def = np.full(n, reg, dtype=float)
+            den_def = np.full(n, reg, dtype=float)
+            np.add.at(num_def, h_idx, weights * hag)
+            np.add.at(den_def, h_idx, weights * self.avg_ht_away_goals * att_new[a_idx])
+            np.add.at(num_def, a_idx, weights * hhg)
+            np.add.at(den_def, a_idx, weights * self.avg_ht_home_goals * att_new[h_idx])
+            def_new = np.clip(num_def / np.maximum(den_def, 1e-6), 0.45, 2.25)
+            def_new /= np.mean(def_new)
+
+            if np.max(np.abs(att_new - att)) < 1e-4 and np.max(np.abs(def_new - defn)) < 1e-4:
+                att, defn = att_new, def_new
+                break
+            att, defn = att_new, def_new
+
+        self.attack = {t: float(att[i]) for i, t in enumerate(teams)}
+        self.defense = {t: float(defn[i]) for i, t in enumerate(teams)}
+        self.is_fitted = True
+        return self
+
+    @staticmethod
+    def _classify_tempo(summary: dict[str, Any] | None) -> dict[str, Any]:
+        if not summary or summary.get("ht_gf5") is None:
+            return {"label": "常規節奏", "tone": "slate", "ht_gf5": None, "ht_ga5": None, "ht_o05_rate10": None, "ht_o15_rate10": None, "ht_goal_share": None}
+        gf5 = float(summary["ht_gf5"])
+        ga5 = float(summary.get("ht_ga5") or 0.0)
+        share = summary.get("ht_goal_share")
+        tot5 = gf5 + ga5
+        if gf5 >= 0.85 or (share is not None and share >= 0.52 and gf5 >= 0.65):
+            label, tone = "快熱搶攻", "amber"
+        elif tot5 >= 1.55:
+            label, tone = "上半場開放", "amber"
+        elif tot5 <= 0.85 or (share is not None and share <= 0.35 and gf5 <= 0.45):
+            label, tone = "慢熱偏穩", "sky"
+        else:
+            label, tone = "節奏平衡", "slate"
+        return {
+            "label": label,
+            "tone": tone,
+            "ht_gf5": round(gf5, 2),
+            "ht_ga5": round(ga5, 2),
+            "ht_o05_rate10": summary.get("ht_o05_rate10"),
+            "ht_o15_rate10": summary.get("ht_o15_rate10"),
+            "ht_goal_share": share,
+        }
+
+    def predict(
+        self,
+        home: str,
+        away: str,
+        ft_xg_home: float,
+        ft_xg_away: float,
+        home_recent: dict[str, Any] | None = None,
+        away_recent: dict[str, Any] | None = None,
+        ht_ou_line: float | None = None,
+        odds_ht_h: float | None = None,
+        odds_ht_d: float | None = None,
+        odds_ht_a: float | None = None,
+        odds_ht_o: float | None = None,
+        odds_ht_u: float | None = None,
+        match_risk: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        # Fallback baseline from full-time xG (~44.5% home, ~43.5% away first-half goal share)
+        lam_h_fb = _clamp(float(ft_xg_home) * 0.445, 0.12, 2.2)
+        lam_a_fb = _clamp(float(ft_xg_away) * 0.435, 0.10, 2.0)
+
+        if self.is_fitted and (home in self.attack or away in self.attack):
+            att_h = self.attack.get(home, 1.0)
+            def_h = self.defense.get(home, 1.0)
+            att_a = self.attack.get(away, 1.0)
+            def_a = self.defense.get(away, 1.0)
+            lam_h_struct = _clamp(self.avg_ht_home_goals * att_h * def_a, 0.12, 2.2)
+            lam_a_struct = _clamp(self.avg_ht_away_goals * att_a * def_h, 0.10, 2.0)
+            # Anchor lightly (25%) toward full-time xG share so cup/rotation & Elo form stay coherent
+            lam_h_base = 0.75 * lam_h_struct + 0.25 * lam_h_fb
+            lam_a_base = 0.75 * lam_a_struct + 0.25 * lam_a_fb
+
+            if (
+                home_recent
+                and away_recent
+                and home_recent.get("ht_gf5") is not None
+                and away_recent.get("ht_gf5") is not None
+            ):
+                avg_g = max(0.25, 0.5 * (self.avg_ht_home_goals + self.avg_ht_away_goals))
+                h_boost = self.avg_ht_home_goals / avg_g
+                a_boost = self.avg_ht_away_goals / avg_g
+                lam_h_rec = _clamp(0.5 * (float(home_recent["ht_gf5"]) + float(away_recent["ht_ga5"])) * h_boost, 0.12, 2.4)
+                lam_a_rec = _clamp(0.5 * (float(away_recent["ht_gf5"]) + float(home_recent["ht_ga5"])) * a_boost, 0.10, 2.2)
+                w_rec = self.recent5_weight
+                lam_h = _clamp(w_rec * lam_h_rec + (1.0 - w_rec) * lam_h_base, 0.12, 2.3)
+                lam_a = _clamp(w_rec * lam_a_rec + (1.0 - w_rec) * lam_a_base, 0.10, 2.1)
+            else:
+                lam_h, lam_a = lam_h_base, lam_a_base
+            model_source = "獨立半場 Dixon-Coles 模型"
+        else:
+            lam_h, lam_a = lam_h_fb, lam_a_fb
+            model_source = "全場 xG 半場比例推算"
+
+        mg = self.max_goals
+        matrix = np.zeros((mg + 1, mg + 1), dtype=float)
+        for i in range(mg + 1):
+            p_i = _poisson_pmf(i, lam_h)
+            for j in range(mg + 1):
+                p_j = _poisson_pmf(j, lam_a)
+                tau = _dixon_coles_tau(i, j, lam_h, lam_a, self.rho)
+                matrix[i, j] = p_i * p_j * tau
+        tot = float(matrix.sum())
+        if tot > 0:
+            matrix /= tot
+
+        p_h = float(np.tril(matrix, k=-1).sum())
+        p_d = float(np.trace(matrix))
+        p_a = float(np.triu(matrix, k=1).sum())
+
+        p_u05 = float(matrix[0, 0])
+        p_u15 = float(matrix[0, 0] + matrix[1, 0] + matrix[0, 1])
+        scores = []
+        for i in range(mg + 1):
+            for j in range(mg + 1):
+                scores.append({"score": f"{i}-{j}", "home": i, "away": j, "prob": round(float(matrix[i, j]), 4)})
+        scores.sort(key=lambda x: x["prob"], reverse=True)
+        heatmap = [[round(float(matrix[i, j]), 4) for j in range(mg + 1)] for i in range(mg + 1)]
+
+        ou_table = []
+        for gl in (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0):
+            eo = eval_over_under_matrix(matrix, gl, side="O")
+            eu = eval_over_under_matrix(matrix, gl, side="U")
+            ou_table.append(
+                {
+                    "line": gl,
+                    "line_zh": format_ou_zh(gl),
+                    "over_prob": eo["eff_prob"],
+                    "over_fair": eo["fair_odds"],
+                    "under_prob": eu["eff_prob"],
+                    "under_fair": eu["fair_odds"],
+                    "push_prob": eo["p_push"],
+                }
+            )
+
+        xg_tot = round(lam_h + lam_a, 2)
+        rec_ou = _clamp(round(xg_tot * 4.0) / 4.0, 0.75, 1.75)
+        active_ht_ou = float(ht_ou_line) if ht_ou_line is not None else rec_ou
+
+        # Evaluate Half-Time FHA (1X2) & FHL (O/U) with 50% Model + 50% De-Vigged Market Blending
+        home_zh = to_zh(home)
+        away_zh = to_zh(away)
+        fair_fha = devig_odds([odds_ht_h, odds_ht_d, odds_ht_a])
+        fair_fhl = devig_odds([odds_ht_o, odds_ht_u])
+
+        ht_markets: list[dict[str, Any]] = []
+        for code, lbl, raw_p, odd, fair_p in [
+            ("HT_H", f"半場主勝 ({home_zh})", p_h, odds_ht_h, fair_fha[0]),
+            ("HT_D", "半場和局 (HT Draw)", p_d, odds_ht_d, fair_fha[1]),
+            ("HT_A", f"半場客勝 ({away_zh})", p_a, odds_ht_a, fair_fha[2]),
+        ]:
+            blended_p = _clamp(0.50 * raw_p + 0.50 * fair_p, 0.01, 0.99) if (fair_p is not None and odd and odd > 1.0) else raw_p
+            ev = (blended_p * odd - 1.0) if (odd is not None and odd > 1.0) else None
+            m_item = {
+                "market": "HT_1X2",
+                "selection": code,
+                "label": lbl,
+                "model_prob": round(blended_p, 4),
+                "raw_model_prob": round(raw_p, 4),
+                "market_blended": bool(fair_p is not None and odd and odd > 1.0),
+                "fair_odds": round(1.0 / max(blended_p, 0.01), 2),
+                "book_odds": round(float(odd), 2) if (odd and odd > 1.0) else None,
+                "implied_prob": round(fair_p, 4) if fair_p is not None else None,
+                "ev": round(ev, 4) if ev is not None else None,
+                "edge": round(blended_p - fair_p, 4) if fair_p is not None else None,
+                "kelly_pct": 0.0,
+            }
+            ht_markets.append(enrich_market_risk(m_item, match_risk=match_risk))
+
+        raw_ht_o = eval_over_under_matrix(matrix, active_ht_ou, side="O", odds=odds_ht_o)
+        raw_ht_u = eval_over_under_matrix(matrix, active_ht_ou, side="U", odds=odds_ht_u)
+        ht_o_eval = blend_market_eval(raw_ht_o, odds_ht_o, fair_fhl[0], model_weight=0.50)
+        ht_u_eval = blend_market_eval(raw_ht_u, odds_ht_u, fair_fhl[1], model_weight=0.50)
+        ht_ou_lbl = format_ou_zh(active_ht_ou)
+        for code, lbl, ev_obj, book_o, fair_p in [
+            ("HT_O", f"半場大 > {ht_ou_lbl}", ht_o_eval, odds_ht_o, fair_fhl[0]),
+            ("HT_U", f"半場細 < {ht_ou_lbl}", ht_u_eval, odds_ht_u, fair_fhl[1]),
+        ]:
+            m_item = {
+                "market": "HT_OU",
+                "selection": code,
+                "label": lbl,
+                "line": round(active_ht_ou, 2),
+                "model_prob": ev_obj["eff_prob"],
+                "raw_model_prob": ev_obj.get("raw_model_prob", ev_obj["eff_prob"]),
+                "market_blended": bool(ev_obj.get("blended", False)),
+                "fair_odds": ev_obj["fair_odds"],
+                "book_odds": round(float(book_o), 2) if (book_o and book_o > 1.0) else None,
+                "implied_prob": round(fair_p, 4) if fair_p is not None else None,
+                "ev": ev_obj["ev"],
+                "edge": round(ev_obj["eff_prob"] - fair_p, 4) if fair_p is not None else None,
+                "kelly_pct": ev_obj["kelly_pct"],
+            }
+            ht_markets.append(enrich_market_risk(m_item, match_risk=match_risk))
+
+        best_ht_bet, _ = select_best_value_bet(ht_markets)
+
+        home_tempo = self._classify_tempo(home_recent)
+        away_tempo = self._classify_tempo(away_recent)
+        tempo_tags: list[dict[str, str]] = []
+        if home_tempo["label"] == "快熱搶攻":
+            tempo_tags.append({"text": f"⚡ {home_zh}快熱", "tone": "amber"})
+        elif home_tempo["label"] == "慢熱偏穩":
+            tempo_tags.append({"text": f"🧊 {home_zh}慢熱", "tone": "sky"})
+        if away_tempo["label"] == "快熱搶攻":
+            tempo_tags.append({"text": f"⚡ {away_zh}快熱", "tone": "amber"})
+        elif away_tempo["label"] == "慢熱偏穩":
+            tempo_tags.append({"text": f"🧊 {away_zh}慢熱", "tone": "sky"})
+        if xg_tot >= 1.38:
+            tempo_tags.append({"text": "🔥 上半場搶攻格局", "tone": "amber"})
+        elif xg_tot <= 0.96:
+            tempo_tags.append({"text": "🧊 上半場偏悶格局", "tone": "sky"})
+
+        return {
+            "available": True,
+            "is_fitted": self.is_fitted,
+            "model_source": model_source,
+            "xg_home": round(lam_h, 2),
+            "xg_away": round(lam_a, 2),
+            "xg_total": xg_tot,
+            "probs": {"H": round(p_h, 4), "D": round(p_d, 4), "A": round(p_a, 4)},
+            "over_05": round(1.0 - p_u05, 4),
+            "under_05": round(p_u05, 4),
+            "over_15": round(1.0 - p_u15, 4),
+            "under_15": round(p_u15, 4),
+            "top_scores": scores[:4],
+            "score_matrix": heatmap,
+            "ou_line": round(active_ht_ou, 2),
+            "ou_line_zh": ht_ou_lbl,
+            "recommended_ou_line": round(rec_ou, 2),
+            "ou_table": ou_table,
+            "home_tempo": home_tempo,
+            "away_tempo": away_tempo,
+            "tempo_tags": tempo_tags[:4],
+            "markets": ht_markets,
+            "best_ht_bet": best_ht_bet,
+        }
+
+
 # ---------------------------------------------------------------------------
 # 1. Dynamic Elo Rating System
 # ---------------------------------------------------------------------------
@@ -839,6 +1145,11 @@ class TeamStateTracker:
                 "ca": None,
                 "co95_rate": None,
                 "co105_rate": None,
+                "ht_gf": None,
+                "ht_ga": None,
+                "ht_o05_rate": None,
+                "ht_o15_rate": None,
+                "ht_goal_share": None,
             }
         n = len(recent)
         pts = sum(r["pts"] for r in recent)
@@ -862,6 +1173,20 @@ class TeamStateTracker:
         else:
             cf_avg = ca_avg = co95 = co105 = None
 
+        ht_recs = [r for r in recent if r.get("ht_gf") is not None and r.get("ht_ga") is not None]
+        if ht_recs:
+            hn = len(ht_recs)
+            ht_gf_sum = sum(r["ht_gf"] for r in ht_recs)
+            ht_ga_sum = sum(r["ht_ga"] for r in ht_recs)
+            ft_gf_sum_ht = sum(r["gf"] for r in ht_recs)
+            ht_gf_avg = ht_gf_sum / hn
+            ht_ga_avg = ht_ga_sum / hn
+            ht_o05 = sum(1 for r in ht_recs if (r["ht_gf"] + r["ht_ga"]) >= 1) / hn
+            ht_o15 = sum(1 for r in ht_recs if (r["ht_gf"] + r["ht_ga"]) >= 2) / hn
+            ht_share = (ht_gf_sum / ft_gf_sum_ht) if ft_gf_sum_ht > 0 else 0.44
+        else:
+            ht_gf_avg = ht_ga_avg = ht_o05 = ht_o15 = ht_share = None
+
         return {
             "n": n,
             "ppg": pts / n,
@@ -876,6 +1201,11 @@ class TeamStateTracker:
             "ca": ca_avg,
             "co95_rate": co95,
             "co105_rate": co105,
+            "ht_gf": ht_gf_avg,
+            "ht_ga": ht_ga_avg,
+            "ht_o05_rate": ht_o05,
+            "ht_o15_rate": ht_o15,
+            "ht_goal_share": ht_share,
         }
 
     def extract_features(
@@ -925,10 +1255,14 @@ class TeamStateTracker:
         ast = getattr(row, "AST", np.nan)
         hc = getattr(row, "HC", np.nan)
         ac = getattr(row, "AC", np.nan)
+        hthg = getattr(row, "HTHG", np.nan)
+        htag = getattr(row, "HTAG", np.nan)
         hst_v = float(hst) if pd.notna(hst) else None
         ast_v = float(ast) if pd.notna(ast) else None
         hc_v = float(hc) if pd.notna(hc) else None
         ac_v = float(ac) if pd.notna(ac) else None
+        hthg_v = int(hthg) if pd.notna(hthg) else None
+        htag_v = int(htag) if pd.notna(htag) else None
 
         if hg > ag:
             h_pts, a_pts, h_res, a_res = 3, 0, "W", "L"
@@ -943,6 +1277,8 @@ class TeamStateTracker:
             "venue": "H",
             "gf": hg,
             "ga": ag,
+            "ht_gf": hthg_v,
+            "ht_ga": htag_v,
             "pts": h_pts,
             "res": h_res,
             "sot_for": hst_v,
@@ -956,6 +1292,8 @@ class TeamStateTracker:
             "venue": "A",
             "gf": ag,
             "ga": hg,
+            "ht_gf": htag_v,
+            "ht_ga": hthg_v,
             "pts": a_pts,
             "res": a_res,
             "sot_for": ast_v,
@@ -1006,6 +1344,11 @@ class TeamStateTracker:
             "ca5": round(s5["ca"], 2) if s5["ca"] is not None else None,
             "co95_rate10": round(s10["co95_rate"], 3) if s10["co95_rate"] is not None else None,
             "co105_rate10": round(s10["co105_rate"], 3) if s10["co105_rate"] is not None else None,
+            "ht_gf5": round(s5["ht_gf"], 2) if s5["ht_gf"] is not None else None,
+            "ht_ga5": round(s5["ht_ga"], 2) if s5["ht_ga"] is not None else None,
+            "ht_o05_rate10": round(s10["ht_o05_rate"], 3) if s10["ht_o05_rate"] is not None else None,
+            "ht_o15_rate10": round(s10["ht_o15_rate"], 3) if s10["ht_o15_rate"] is not None else None,
+            "ht_goal_share": round(s10["ht_goal_share"], 3) if s10["ht_goal_share"] is not None else None,
         }
 
     def get_h2h_records(self, home: str, away: str, limit: int = 6) -> list[dict[str, Any]]:
@@ -1369,6 +1712,7 @@ class LeagueAnalyzer:
         self.elo = EloRatingSystem()
         self.poisson = DixonColesPoisson()
         self.corners = CornerNegBinModel()
+        self.halftime = HalfTimePoissonModel()
         self.tracker = TeamStateTracker()
         self.ml = MultinomialLogReg()
         self.teams: list[str] = []
@@ -1412,9 +1756,10 @@ class LeagueAnalyzer:
         if X_rows:
             self.ml.fit(np.vstack(X_rows), np.array(y_rows, dtype=int))
 
-        # Fit time-decayed Dixon-Coles Poisson and Corner model on full historical dataset
+        # Fit time-decayed Dixon-Coles Poisson, Corner, and Half-Time models on full historical dataset
         self.poisson.fit(self.df)
         self.corners.fit(self.df)
+        self.halftime.fit(self.df)
 
     def analyze_match(
         self,
@@ -1432,6 +1777,12 @@ class LeagueAnalyzer:
         corner_line: float | None = None,
         odds_co: float | None = None,
         odds_cu: float | None = None,
+        odds_ht_h: float | None = None,
+        odds_ht_d: float | None = None,
+        odds_ht_a: float | None = None,
+        ht_ou_line: float | None = None,
+        odds_ht_o: float | None = None,
+        odds_ht_u: float | None = None,
         match_date: str | None = None,
     ) -> dict[str, Any]:
         dt_ts = pd.to_datetime(match_date, errors="coerce") if match_date else pd.Timestamp.now()
@@ -1656,6 +2007,23 @@ class LeagueAnalyzer:
             match_risk=match_risk,
         )
 
+        # Half-Time Dixon-Coles model (standalone HT 1X2 FHA + HT O/U FHL, does NOT displace full-time Parlay Anchor)
+        halftime_res = self.halftime.predict(
+            home=home,
+            away=away,
+            ft_xg_home=poisson_res["xg_home"],
+            ft_xg_away=poisson_res["xg_away"],
+            home_recent=home_summary,
+            away_recent=away_summary,
+            ht_ou_line=ht_ou_line,
+            odds_ht_h=odds_ht_h,
+            odds_ht_d=odds_ht_d,
+            odds_ht_a=odds_ht_a,
+            odds_ht_o=odds_ht_o,
+            odds_ht_u=odds_ht_u,
+            match_risk=match_risk,
+        )
+
         # Effective Over/Under 2.5 headline probabilities (market-blended if 2.5 odds provided)
         blended_o25 = ou_o_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_o_eval.get("blended")) else poisson_res["over_25"]
         blended_u25 = ou_u_eval["eff_prob"] if (abs(active_ou_line - 2.5) < 0.01 and ou_u_eval.get("blended")) else poisson_res["under_25"]
@@ -1697,6 +2065,7 @@ class LeagueAnalyzer:
             ),
             "flagged_longshot_bet": flagged_longshot_bet,
             "corners": corner_res,
+            "halftime": halftime_res,
             "markets": markets,
             "asian_handicap": {
                 "line": active_ah_line,

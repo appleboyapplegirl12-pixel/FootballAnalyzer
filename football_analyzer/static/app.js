@@ -104,8 +104,16 @@ async function detectAndInitMode(bustCache = false) {
     }
   }
 
-  // Always bypass stale mobile cache when loading GitHub Pages static snapshot
-  const resp = await fetch(`data/snapshot.json?t=${Date.now()}`, { cache: "no-store" });
+  // Multi-layer cache bypass (unique query string + reload mode + no-cache headers)
+  // ensures mobile Safari/PWA & GitHub Pages CDN always serve fresh post-lineup snapshots
+  const cacheBust = `t=${Date.now()}&r=${Math.random().toString(36).slice(2, 8)}`;
+  const resp = await fetch(`data/snapshot.json?${cacheBust}`, {
+    cache: bustCache ? "reload" : "no-store",
+    headers: {
+      "Cache-Control": "no-cache, no-store, max-age=0",
+      Pragma: "no-cache",
+    },
+  });
   if (!resp.ok) {
     throw new Error("無法載入雲端數據快照 (data/snapshot.json)");
   }
@@ -735,6 +743,9 @@ function evaluateParlayAnchorJS(bestBet, contrarianInfo) {
   const ev = bestBet.ev;
   const prob = bestBet.model_prob;
 
+  if (bestBet.market === "HT_1X2" || bestBet.market === "HT_OU") {
+    reasons.push("半場盤口（45分鐘方差較高）僅宜單場，不作過關穩膽");
+  }
   if (isDraw) reasons.push("和局不作過關穩膽");
   if (bestBet.high_odds_draw_or_longshot_warning || bestBet.high_volatility_warning) {
     reasons.push("觸發高賠和局／高波幅冷門警示");
@@ -764,10 +775,234 @@ function evaluateParlayAnchorJS(bestBet, contrarianInfo) {
   return { is_parlay_anchor: reasons.length === 0, reject_reasons: reasons };
 }
 
+function classifyTempoJS(stats) {
+  if (!stats || stats.ht_gf5 === null || stats.ht_gf5 === undefined) {
+    return { label: "常規節奏", tone: "slate", ht_gf5: null, ht_ga5: null, ht_o05_rate10: null, ht_o15_rate10: null, ht_goal_share: null };
+  }
+  const gf5 = Number(stats.ht_gf5);
+  const ga5 = Number(stats.ht_ga5 || 0);
+  const share = stats.ht_goal_share ?? null;
+  const tot5 = gf5 + ga5;
+  let label = "節奏平衡";
+  let tone = "slate";
+  if (gf5 >= 0.85 || (share !== null && share >= 0.52 && gf5 >= 0.65)) {
+    label = "快熱搶攻";
+    tone = "amber";
+  } else if (tot5 >= 1.55) {
+    label = "上半場開放";
+    tone = "amber";
+  } else if (tot5 <= 0.85 || (share !== null && share <= 0.35 && gf5 <= 0.45)) {
+    label = "慢熱偏穩";
+    tone = "sky";
+  }
+  return {
+    label,
+    tone,
+    ht_gf5: Number(gf5.toFixed(2)),
+    ht_ga5: Number(ga5.toFixed(2)),
+    ht_o05_rate10: stats.ht_o05_rate10 ?? null,
+    ht_o15_rate10: stats.ht_o15_rate10 ?? null,
+    ht_goal_share: share,
+  };
+}
+
+function buildHalfTimeFromBaseJS(an, htOdds = null, matchRisk = null) {
+  const g = an.goals || {};
+  const model = STATIC_SNAPSHOT?.sim_models?.[an.league];
+  const htTeam = model?.teams?.[an.home_team];
+  const atTeam = model?.teams?.[an.away_team];
+
+  let ht = an.halftime ? JSON.parse(JSON.stringify(an.halftime)) : null;
+  if (!ht || !ht.score_matrix?.length) {
+    const lamHFb = clamp((g.xg_home || 1.35) * 0.445, 0.12, 2.2);
+    const lamAFb = clamp((g.xg_away || 1.15) * 0.435, 0.10, 2.0);
+    let lamH = lamHFb;
+    let lamA = lamAFb;
+    let modelSource = "全場 xG 半場比例推算";
+    if (model?.ht_fitted && htTeam?.ht_att && atTeam?.ht_att) {
+      const lamHStruct = clamp(model.avg_ht_home_goals * htTeam.ht_att * atTeam.ht_def, 0.12, 2.2);
+      const lamAStruct = clamp(model.avg_ht_away_goals * atTeam.ht_att * htTeam.ht_def, 0.10, 2.0);
+      const lamHBase = 0.75 * lamHStruct + 0.25 * lamHFb;
+      const lamABase = 0.75 * lamAStruct + 0.25 * lamAFb;
+      if (htTeam.ht_gf5 != null && atTeam.ht_gf5 != null) {
+        const avgG = Math.max(0.25, 0.5 * (model.avg_ht_home_goals + model.avg_ht_away_goals));
+        const hBoost = model.avg_ht_home_goals / avgG;
+        const aBoost = model.avg_ht_away_goals / avgG;
+        const lamHRec = clamp(0.5 * (htTeam.ht_gf5 + (atTeam.ht_ga5 || 0.5)) * hBoost, 0.12, 2.4);
+        const lamARec = clamp(0.5 * (atTeam.ht_gf5 + (htTeam.ht_ga5 || 0.5)) * aBoost, 0.10, 2.2);
+        lamH = clamp(0.45 * lamHRec + 0.55 * lamHBase, 0.12, 2.3);
+        lamA = clamp(0.45 * lamARec + 0.55 * lamABase, 0.10, 2.1);
+      } else {
+        lamH = lamHBase;
+        lamA = lamABase;
+      }
+      modelSource = "獨立半場 Dixon-Coles 模型";
+    }
+
+    const mg = 4;
+    const rho = model?.ht_rho ?? -0.10;
+    const mat = Array.from({ length: mg + 1 }, () => Array(mg + 1).fill(0));
+    let tot = 0;
+    for (let i = 0; i <= mg; i++) {
+      const pi = poissonPmf(i, lamH);
+      for (let j = 0; j <= mg; j++) {
+        const v = pi * poissonPmf(j, lamA) * dcTau(i, j, lamH, lamA, rho);
+        mat[i][j] = v;
+        tot += v;
+      }
+    }
+    let pH = 0, pD = 0, pA = 0;
+    const scores = [];
+    for (let i = 0; i <= mg; i++) {
+      for (let j = 0; j <= mg; j++) {
+        mat[i][j] /= tot || 1;
+        const p = mat[i][j];
+        if (i > j) pH += p;
+        else if (i === j) pD += p;
+        else pA += p;
+        scores.push({ score: `${i}-${j}`, home: i, away: j, prob: Number(p.toFixed(4)) });
+      }
+    }
+    scores.sort((a, b) => b.prob - a.prob);
+    const pU05 = mat[0][0];
+    const pU15 = mat[0][0] + mat[1][0] + mat[0][1];
+    const ouLines = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+    const ouTable = ouLines.map((gl) => {
+      const eo = evalOverUnderJS(mat, gl, "O");
+      const eu = evalOverUnderJS(mat, gl, "U");
+      return {
+        line: gl,
+        line_zh: formatOuZh(gl),
+        over_prob: eo.eff_prob,
+        over_fair: eo.fair_odds,
+        under_prob: eu.eff_prob,
+        under_fair: eu.fair_odds,
+        push_prob: eo.p_push,
+      };
+    });
+    const xgTot = Number((lamH + lamA).toFixed(2));
+    const recOu = clamp(Math.round(xgTot * 4) / 4, 0.75, 1.75);
+    const homeTempo = classifyTempoJS(an.home_stats || htTeam);
+    const awayTempo = classifyTempoJS(an.away_stats || atTeam);
+    const tempoTags = [];
+    if (homeTempo.label === "快熱搶攻") tempoTags.push({ text: `⚡ ${zhTeam(an.home_team)}快熱`, tone: "amber" });
+    else if (homeTempo.label === "慢熱偏穩") tempoTags.push({ text: `🧊 ${zhTeam(an.home_team)}慢熱`, tone: "sky" });
+    if (awayTempo.label === "快熱搶攻") tempoTags.push({ text: `⚡ ${zhTeam(an.away_team)}快熱`, tone: "amber" });
+    else if (awayTempo.label === "慢熱偏穩") tempoTags.push({ text: `🧊 ${zhTeam(an.away_team)}慢熱`, tone: "sky" });
+    if (xgTot >= 1.38) tempoTags.push({ text: "🔥 上半場搶攻格局", tone: "amber" });
+    else if (xgTot <= 0.96) tempoTags.push({ text: "🧊 上半場偏悶格局", tone: "sky" });
+
+    ht = {
+      available: true,
+      is_fitted: Boolean(model?.ht_fitted),
+      model_source: modelSource,
+      xg_home: Number(lamH.toFixed(2)),
+      xg_away: Number(lamA.toFixed(2)),
+      xg_total: xgTot,
+      probs: { H: Number(pH.toFixed(4)), D: Number(pD.toFixed(4)), A: Number(pA.toFixed(4)) },
+      over_05: Number((1 - pU05).toFixed(4)),
+      under_05: Number(pU05.toFixed(4)),
+      over_15: Number((1 - pU15).toFixed(4)),
+      under_15: Number(pU15.toFixed(4)),
+      top_scores: scores.slice(0, 4),
+      score_matrix: mat.map((row) => row.map((v) => Number(v.toFixed(4)))),
+      ou_line: recOu,
+      ou_line_zh: formatOuZh(recOu),
+      recommended_ou_line: recOu,
+      ou_table: ouTable,
+      home_tempo: homeTempo,
+      away_tempo: awayTempo,
+      tempo_tags: tempoTags.slice(0, 4),
+      markets: [],
+      best_ht_bet: null,
+    };
+  }
+
+  // Re-evaluate Half-Time markets if any HT odds or line were provided
+  const ho = htOdds || {};
+  const htH = ho.htH ?? null;
+  const htD = ho.htD ?? null;
+  const htA = ho.htA ?? null;
+  const htOuLine = ho.htOuLine !== null && ho.htOuLine !== undefined ? Number(ho.htOuLine) : (ht.ou_line ?? ht.recommended_ou_line ?? 1.0);
+  const htO = ho.htO ?? null;
+  const htU = ho.htU ?? null;
+
+  const hasAnyHtInput = htH || htD || htA || htO || htU || (ho.htOuLine !== null && ho.htOuLine !== undefined);
+  if (hasAnyHtInput || !ht.markets?.length) {
+    const fairFha = devigOdds([htH, htD, htA]);
+    const fairFhl = devigOdds([htO, htU]);
+    const htMarkets = [];
+    for (const [code, label, rawP, odd, fairP] of [
+      ["HT_H", `半場主勝 (${zhTeam(an.home_team)})`, ht.probs.H, htH, fairFha[0]],
+      ["HT_D", "半場和局 (HT Draw)", ht.probs.D, htD, fairFha[1]],
+      ["HT_A", `半場客勝 (${zhTeam(an.away_team)})`, ht.probs.A, htA, fairFha[2]],
+    ]) {
+      const blended = fairP !== null && odd && odd > 1 ? clamp(0.5 * rawP + 0.5 * fairP, 0.01, 0.99) : rawP;
+      const ev = odd && odd > 1 ? blended * odd - 1.0 : null;
+      htMarkets.push(
+        enrichMarketRiskJS(
+          {
+            market: "HT_1X2",
+            selection: code,
+            label,
+            model_prob: Number(blended.toFixed(4)),
+            raw_model_prob: Number(rawP.toFixed(4)),
+            market_blended: Boolean(fairP !== null && odd && odd > 1),
+            fair_odds: Number((1.0 / Math.max(blended, 0.01)).toFixed(2)),
+            book_odds: odd && odd > 1 ? Number(odd.toFixed(2)) : null,
+            implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+            ev: ev !== null ? Number(ev.toFixed(4)) : null,
+            edge: fairP !== null ? Number((blended - fairP).toFixed(4)) : null,
+            kelly_pct: 0,
+          },
+          matchRisk
+        )
+      );
+    }
+
+    const rawHtO = evalOverUnderJS(ht.score_matrix, htOuLine, "O", htO);
+    const rawHtU = evalOverUnderJS(ht.score_matrix, htOuLine, "U", htU);
+    const blHtO = blendMarketEvalJS(rawHtO, htO, fairFhl[0], 0.50);
+    const blHtU = blendMarketEvalJS(rawHtU, htU, fairFhl[1], 0.50);
+    const htOuLbl = formatOuZh(htOuLine);
+    for (const [code, label, evObj, bookO, fairP] of [
+      ["HT_O", `半場大 > ${htOuLbl}`, blHtO, htO, fairFhl[0]],
+      ["HT_U", `半場細 < ${htOuLbl}`, blHtU, htU, fairFhl[1]],
+    ]) {
+      htMarkets.push(
+        enrichMarketRiskJS(
+          {
+            market: "HT_OU",
+            selection: code,
+            label,
+            line: Number(htOuLine.toFixed(2)),
+            model_prob: evObj.eff_prob,
+            raw_model_prob: evObj.raw_model_prob ?? evObj.eff_prob,
+            market_blended: Boolean(evObj.blended),
+            fair_odds: evObj.fair_odds,
+            book_odds: bookO && bookO > 1 ? Number(bookO.toFixed(2)) : null,
+            implied_prob: fairP !== null ? Number(fairP.toFixed(4)) : null,
+            ev: evObj.ev,
+            edge: fairP !== null ? Number((evObj.eff_prob - fairP).toFixed(4)) : null,
+            kelly_pct: evObj.kelly_pct,
+          },
+          matchRisk
+        )
+      );
+    }
+    const { bestBet: bestHt } = selectBestValueBetJS(htMarkets);
+    ht.ou_line = Number(htOuLine.toFixed(2));
+    ht.ou_line_zh = htOuLbl;
+    ht.markets = htMarkets;
+    ht.best_ht_bet = bestHt;
+  }
+  return ht;
+}
+
 function rebuildMarketsAndEV(
   baseAnalysis, oddsH, oddsD, oddsA, oddsO, oddsU,
   ouLine = 2.5, ahLine = null, oddsAHH = null, oddsAHA = null,
-  cornerLine = null, oddsCO = null, oddsCU = null
+  cornerLine = null, oddsCO = null, oddsCU = null, htOdds = null
 ) {
   const an = JSON.parse(JSON.stringify(baseAnalysis));
   const ens = an.ensemble;
@@ -900,6 +1135,7 @@ function rebuildMarketsAndEV(
   const matchRisk = assessMatchRiskJS(an.league, an.elo?.home, an.elo?.away, g.xg_home, g.xg_away);
   an.match_risk = matchRisk;
   an.markets = an.markets.map((m) => enrichMarketRiskJS(m, matchRisk));
+  an.halftime = buildHalfTimeFromBaseJS(an, htOdds, matchRisk);
 
   const { bestBet, flaggedLongshotBet } = selectBestValueBetJS(an.markets);
   an.best_value_bet = bestBet;
@@ -965,7 +1201,7 @@ function rebuildMarketsAndEV(
 function simulateStaticMatch(
   league, home, away, oddsH, oddsD, oddsA, oddsO, oddsU,
   ouLine = 2.5, ahLine = null, oddsAHH = null, oddsAHA = null,
-  cornerLine = null, oddsCO = null, oddsCU = null
+  cornerLine = null, oddsCO = null, oddsCU = null, htOdds = null
 ) {
   const existing = (STATIC_SNAPSHOT.fixtures || []).find(
     (f) => f.league === league && f.analysis.home_team === home && f.analysis.away_team === away
@@ -973,7 +1209,7 @@ function simulateStaticMatch(
   if (existing) {
     return rebuildMarketsAndEV(
       existing.analysis, oddsH, oddsD, oddsA, oddsO, oddsU,
-      ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU
+      ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU, htOdds
     );
   }
 
@@ -1102,7 +1338,7 @@ function simulateStaticMatch(
   };
   return rebuildMarketsAndEV(
     base, oddsH, oddsD, oddsA, oddsO, oddsU,
-    ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU
+    ouLine, ahLine, oddsAHH, oddsAHA, cornerLine, oddsCO, oddsCU, htOdds
   );
 }
 
@@ -1122,7 +1358,10 @@ async function loadStatus(bustCache = false) {
 
     const pill = document.getElementById("status-pill");
     if (STATIC_SNAPSHOT) {
-      pill.textContent = `☁️ 雲端更新：${data.updated_at || "-"}`;
+      const luCnt = Number(STATIC_SNAPSHOT.lineup_confirmed_count || 0);
+      const luTs = STATIC_SNAPSHOT.lineup_updated_at_hkt;
+      const luNote = luCnt > 0 ? ` · 正選 ${luCnt} 場 (${(luTs || "").slice(11, 16) || "已更"})` : "";
+      pill.textContent = `☁️ 雲端：${data.updated_at || "-"}${luNote}`;
     } else if (data.updated_at) {
       pill.textContent = `最後更新：${data.updated_at}`;
     } else {
@@ -1146,7 +1385,9 @@ async function refreshData() {
       await loadStatus(true);
       await loadFixtures();
       RANKINGS_DATA = [];
-      showToast("已重新讀取最新雲端數據快照！（每日由 GitHub Actions 自動更新）");
+      const ts = STATIC_SNAPSHOT?.generated_at_hkt || APP_STATUS?.updated_at || "-";
+      const luCnt = Number(STATIC_SNAPSHOT?.lineup_confirmed_count || 0);
+      showToast(`✅ 已繞過快取讀取最新快照（${ts}${luCnt > 0 ? `｜已出正選 ${luCnt} 場` : ""}）`, 4000);
     } finally {
       btn.disabled = false;
       btn.innerHTML = `<span>☁️ 重新整理雲端快照</span>`;
@@ -1287,6 +1528,8 @@ async function loadFixtures() {
   const onlyOdds = document.getElementById("filter-only-odds").checked;
   const parlayOnly = document.getElementById("filter-parlay-only")?.checked || false;
   const excludeHighVol = document.getElementById("filter-exclude-high-vol")?.checked || false;
+  const lineupConfirmedOnly = document.getElementById("filter-lineup-confirmed")?.checked || false;
+  const htValueOnly = document.getElementById("filter-ht-value")?.checked || false;
   const riskCfg = getRiskSettingsJS();
   const drawMin = riskCfg.draw_odds_min;
   const drawMax = riskCfg.draw_odds_max;
@@ -1313,6 +1556,11 @@ async function loadFixtures() {
           return false;
         }
         if (onlyOdds && !(item.odds?.H && item.odds?.D && item.odds?.A)) return false;
+        if (lineupConfirmedOnly && item.lineup_meta?.status !== "LINEUP_CONFIRMED") return false;
+        if (htValueOnly) {
+          const hbv = an.halftime?.best_ht_bet;
+          if (!hbv || hbv.ev === null || hbv.ev < 0.04 || hbv.high_odds_draw_or_longshot_warning) return false;
+        }
         const bv = an.best_value_bet;
         const isParlayAnchor = an.is_parlay_anchor !== undefined
           ? Boolean(an.is_parlay_anchor)
@@ -1371,6 +1619,120 @@ async function loadFixtures() {
   } catch (e) {
     container.innerHTML = `<div class="empty-state">載入賽程失敗：${esc(e.message)}</div>`;
   }
+}
+
+function renderLineupSection(item) {
+  const lm = item.lineup_meta;
+  if (!lm || !lm.status) return "";
+
+  const st = lm.status;
+  const updTime = lm.updated_at_hkt ? String(lm.updated_at_hkt) : "";
+  const shortTime = updTime.length >= 16 ? updTime.slice(11) : updTime;
+
+  let badgeHtml = `<span class="tag tag-slate">📋 賽前初版</span>`;
+  if (st === "LINEUP_CONFIRMED") {
+    const formStr = lm.home_formation || lm.away_formation
+      ? ` ${esc(lm.home_formation || "11人")} vs ${esc(lm.away_formation || "11人")}`
+      : "";
+    badgeHtml = `<span class="tag tag-emerald">✅ 已確認正選${formStr}</span>`;
+  } else if (st === "LINEUP_UNCONFIRMED") {
+    badgeHtml = `<span class="tag tag-amber">⏳ 正選未確認 (LINEUP_UNCONFIRMED · 沿用初版)</span>`;
+  }
+
+  let diffHtml = "";
+  if (st === "LINEUP_CONFIRMED" && lm.pre_lineup && lm.post_lineup && lm.diff) {
+    const preP = lm.pre_lineup.probs || {};
+    const postP = lm.post_lineup.probs || {};
+    const d = lm.diff;
+    const fmtDelta = (v) => {
+      if (v === null || v === undefined || Math.abs(v) < 0.0005) return "0.0%";
+      return `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
+    };
+    const hPre = Math.round((preP.H || 0) * 100);
+    const hPost = Math.round((postP.H || 0) * 100);
+    const dPre = Math.round((preP.D || 0) * 100);
+    const dPost = Math.round((postP.D || 0) * 100);
+    const aPre = Math.round((preP.A || 0) * 100);
+    const aPost = Math.round((postP.A || 0) * 100);
+
+    const evLine =
+      d.post_ev !== null && d.post_ev !== undefined
+        ? `EV ${d.pre_ev !== null && d.pre_ev !== undefined ? signedPct(d.pre_ev, 1) : "無"} → <b class="text-gold">${signedPct(d.post_ev, 1)}</b>${d.best_ev_delta !== null && d.best_ev_delta !== undefined ? ` (${fmtDelta(d.best_ev_delta)})` : ""}`
+        : `EV：正選後暫無正期望值`;
+
+    let anchorShift = "";
+    if (d.anchor_changed) {
+      anchorShift = d.post_anchor
+        ? ` <span class="tag tag-emerald">🛡️ 升級過關穩膽</span>`
+        : ` <span class="tag tag-rose">⚠️ 移出過關穩膽</span>`;
+    }
+
+    const startersHtml =
+      (lm.home_starters?.length || lm.away_starters?.length)
+        ? `<details class="lineup-details">
+             <summary>檢視雙隊正選 11 人名單</summary>
+             <div class="lineup-xi-grid">
+               <div><b>主隊 (${esc(lm.home_formation || "11人")})：</b>${esc((lm.home_starters || []).join("、"))}</div>
+               <div><b>客隊 (${esc(lm.away_formation || "11人")})：</b>${esc((lm.away_starters || []).join("、"))}</div>
+             </div>
+           </details>`
+        : "";
+
+    diffHtml = `
+      <div class="lineup-diff-box">
+        <div class="lineup-diff-row">
+          <span>機率對比：主 <b>${hPre}%→${hPost}%</b> (${fmtDelta(d.prob_h_delta)}) · 和 ${dPre}%→${dPost}% · 客 <b>${aPre}%→${aPost}%</b> (${fmtDelta(d.prob_a_delta)})</span>
+        </div>
+        <div class="lineup-diff-row">
+          <span>${evLine}${anchorShift}</span>
+        </div>
+        ${startersHtml}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="lineup-strip">
+      <div class="lineup-head">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          ${badgeHtml}
+          ${lm.summary_zh && st === "LINEUP_CONFIRMED" ? `<span class="text-muted" style="font-size:11px;">${esc(lm.summary_zh)}</span>` : ""}
+        </div>
+        ${shortTime ? `<span class="text-muted" style="font-size:10.5px;">更新 ${esc(shortTime)}</span>` : ""}
+      </div>
+      ${diffHtml}
+    </div>
+  `;
+}
+
+function renderHalfTimeStrip(item) {
+  const ht = item?.analysis?.halftime;
+  if (!ht || !ht.available) return "";
+  const hp = Math.round((ht.probs?.H || 0) * 100);
+  const dp = Math.round((ht.probs?.D || 0) * 100);
+  const ap = Math.max(0, 100 - hp - dp);
+  const topHtSc = ht.top_scores?.[0]?.score || "-";
+  const tempoHtml = (ht.tempo_tags || [])
+    .slice(0, 2)
+    .map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`)
+    .join(" ");
+  const hbv = ht.best_ht_bet;
+  const hasHtVal = hbv && hbv.ev !== null && hbv.ev >= 0.04 && hbv.book_odds && !hbv.high_odds_draw_or_longshot_warning;
+  const pickHtml = hasHtVal
+    ? `<div class="ht-pick-pill">
+         <span><b class="text-pos">💎 半場值博：${esc(hbv.label)}</b> <span class="text-muted">@${hbv.book_odds.toFixed(2)}（勝率 ${pct(hbv.model_prob)}）</span></span>
+         <span><b class="text-gold">EV ${signedPct(hbv.ev, 1)}</b> <span class="text-muted">| 凱利 ${hbv.kelly_pct.toFixed(1)}%</span></span>
+       </div>`
+    : "";
+  return `
+    <div class="ht-strip">
+      <div class="ht-head">
+        <span><b>⏱️ 半場</b> xG <b>${ht.xg_home}-${ht.xg_away}</b> · 主 ${hp}% / 和 ${dp}% / 客 ${ap}% · 半大0.5 <b>${pct(ht.over_05, 0)}</b> · 半大1.5 <b>${pct(ht.over_15, 0)}</b> · 波膽 ${esc(topHtSc)}</span>
+        <div style="display:flex; gap:4px; flex-wrap:wrap;">${tempoHtml}</div>
+      </div>
+      ${pickHtml}
+    </div>
+  `;
 }
 
 function renderFixtureCard(item, idx) {
@@ -1513,6 +1875,10 @@ function renderFixtureCard(item, idx) {
 
       ${bannerHtml}
 
+      ${renderHalfTimeStrip(item)}
+
+      ${renderLineupSection(item)}
+
       <div class="tags-row">${tagsHtml}</div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
@@ -1571,6 +1937,26 @@ async function openFixtureByIdx(idx) {
   const cU = document.getElementById("an-odd-cu");
   if (cO) cO.value = item.odds?.CO || "";
   if (cU) cU.value = item.odds?.CU || "";
+  const htHEl = document.getElementById("an-odd-ht-h");
+  const htDEl = document.getElementById("an-odd-ht-d");
+  const htAEl = document.getElementById("an-odd-ht-a");
+  const htOuSel = document.getElementById("an-ht-ou-line");
+  const htOEl = document.getElementById("an-odd-ht-o");
+  const htUEl = document.getElementById("an-odd-ht-u");
+  if (htHEl) htHEl.value = item.odds?.HT_H || "";
+  if (htDEl) htDEl.value = item.odds?.HT_D || "";
+  if (htAEl) htAEl.value = item.odds?.HT_A || "";
+  if (htOuSel) {
+    const hln = item.odds?.HT_OU_LINE;
+    if (hln !== null && hln !== undefined) {
+      const mOpt = Array.from(htOuSel.options).find((o) => Math.abs(Number(o.value) - Number(hln)) < 0.01);
+      htOuSel.value = mOpt ? mOpt.value : "AUTO";
+    } else {
+      htOuSel.value = "AUTO";
+    }
+  }
+  if (htOEl) htOEl.value = item.odds?.HT_O || "";
+  if (htUEl) htUEl.value = item.odds?.HT_U || "";
   await runMatchAnalysis();
 }
 
@@ -1634,6 +2020,16 @@ async function runMatchAnalysis() {
     const ouLineVal = Number(document.getElementById("an-ou-line")?.value || "2.5");
     const cLineRaw = document.getElementById("an-corner-line")?.value || "AUTO";
     const cLineVal = cLineRaw === "AUTO" ? null : Number(cLineRaw);
+    const htLineRaw = document.getElementById("an-ht-ou-line")?.value || "AUTO";
+    const htLineVal = htLineRaw === "AUTO" ? null : Number(htLineRaw);
+    const htOddsObj = {
+      htH: parseOptOdd(document.getElementById("an-odd-ht-h")?.value),
+      htD: parseOptOdd(document.getElementById("an-odd-ht-d")?.value),
+      htA: parseOptOdd(document.getElementById("an-odd-ht-a")?.value),
+      htOuLine: htLineVal,
+      htO: parseOptOdd(document.getElementById("an-odd-ht-o")?.value),
+      htU: parseOptOdd(document.getElementById("an-odd-ht-u")?.value),
+    };
 
     if (STATIC_SNAPSHOT) {
       const an = simulateStaticMatch(
@@ -1651,7 +2047,8 @@ async function runMatchAnalysis() {
         parseOptOdd(document.getElementById("an-odd-aha")?.value),
         cLineVal,
         parseOptOdd(document.getElementById("an-odd-co")?.value),
-        parseOptOdd(document.getElementById("an-odd-cu")?.value)
+        parseOptOdd(document.getElementById("an-odd-cu")?.value),
+        htOddsObj
       );
       if (!an) {
         out.innerHTML = `<div class="card empty-state">找不到 ${esc(home)} vs ${esc(away)} 嘅模型參數（可能係非現役球隊）。</div>`;
@@ -1680,6 +2077,12 @@ async function runMatchAnalysis() {
       corner_line: cLineRaw,
       odds_co: document.getElementById("an-odd-co")?.value || "",
       odds_cu: document.getElementById("an-odd-cu")?.value || "",
+      odds_ht_h: document.getElementById("an-odd-ht-h")?.value || "",
+      odds_ht_d: document.getElementById("an-odd-ht-d")?.value || "",
+      odds_ht_a: document.getElementById("an-odd-ht-a")?.value || "",
+      ht_ou_line: htLineRaw,
+      odds_ht_o: document.getElementById("an-odd-ht-o")?.value || "",
+      odds_ht_u: document.getElementById("an-odd-ht-u")?.value || "",
     });
 
     out.innerHTML = `<div class="card empty-state">正在執行混合模型運算...</div>`;
@@ -1695,6 +2098,126 @@ async function runMatchAnalysis() {
     out.innerHTML = `<div class="card empty-state">分析發生錯誤：${esc(e.message)}</div>`;
     showToast(`分析出錯：${e.message}`);
   }
+}
+
+function renderHalfTimeDetailCard(an) {
+  const ht = an?.halftime;
+  if (!ht || !ht.available) return "";
+  const htMktRows = (ht.markets || [])
+    .map((m) => {
+      const evCls = m.ev === null ? "text-muted" : (m.ev > 0 ? "text-pos" : "text-neg");
+      const blendNote = m.market_blended
+        ? `<div class="text-muted" style="font-size:10px;">50/50融合（純模型 ${pct(m.raw_model_prob)}）</div>`
+        : "";
+      return `
+        <tr>
+          <td><b>${esc(m.label)}</b>${blendNote}</td>
+          <td><b>${pct(m.model_prob)}</b></td>
+          <td>${m.fair_odds.toFixed(2)}</td>
+          <td>${m.book_odds ? m.book_odds.toFixed(2) : "-"}</td>
+          <td>${m.implied_prob ? pct(m.implied_prob) : "-"}</td>
+          <td class="${evCls}">${m.ev !== null ? signedPct(m.ev) : "-"}</td>
+          <td>${m.kelly_pct > 0 ? `<span class="text-gold">${m.kelly_pct.toFixed(2)}%</span>` : "-"}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const htOuRows = (ht.ou_table || [])
+    .map(
+      (r) => `<tr ${Math.abs(r.line - (ht.ou_line || 1.0)) < 0.01 ? 'style="background:rgba(56,189,248,0.1);"' : ""}>
+        <td><b>${esc(r.line_zh)} 球</b></td>
+        <td class="text-pos">${pct(r.over_prob)}</td>
+        <td><b>${r.over_fair.toFixed(2)}</b></td>
+        <td class="text-muted">${pct(r.push_prob)}</td>
+        <td style="color:#38bdf8; font-weight:700;">${pct(r.under_prob)}</td>
+        <td><b>${r.under_fair.toFixed(2)}</b></td>
+      </tr>`
+    )
+    .join("");
+
+  const topScHtml = (ht.top_scores || [])
+    .map((s) => `<span class="tag tag-slate">${esc(s.score)} (${pct(s.prob, 1)})</span>`)
+    .join(" ");
+  const tempoBadges = (ht.tempo_tags || [])
+    .map((t) => `<span class="tag tag-${esc(t.tone)}">${esc(t.text)}</span>`)
+    .join(" ");
+  const htH = ht.home_tempo || {};
+  const htA = ht.away_tempo || {};
+  const hbv = ht.best_ht_bet;
+  const htBanner =
+    hbv && hbv.ev !== null && hbv.ev >= 0.04 && hbv.book_odds
+      ? `<div class="value-banner" style="margin-bottom:12px;">
+           <div>
+             <b class="text-pos">💎 半場值博訊號（僅宜單場）：${esc(hbv.label)}</b>
+             <span class="text-muted"> @${hbv.book_odds.toFixed(2)}（融合勝率 ${pct(hbv.model_prob)} · 公平 ${hbv.fair_odds.toFixed(2)}）</span>
+           </div>
+           <div>
+             <span class="text-gold">EV ${signedPct(hbv.ev, 1)}</span>
+             <span class="text-muted"> | 凱利 ${hbv.kelly_pct.toFixed(1)}%</span>
+           </div>
+         </div>`
+      : "";
+
+  return `
+    <div class="card">
+      <div class="card-title" style="flex-wrap:wrap;">
+        <span>⏱️ 半場深度分析（半場主客和 FHA ／ 半場大細 FHL ／ 快慢熱節奏）</span>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="tag tag-sky">${esc(ht.model_source || "半場模型")}</span>
+          ${tempoBadges}
+        </div>
+      </div>
+
+      ${htBanner}
+
+      <div class="fx-metrics" style="margin-bottom:12px;">
+        <div>
+          <div class="fx-metric-lbl">半場預期入球 (HT xG)</div>
+          <div class="fx-metric-val">${ht.xg_home} - ${ht.xg_away}（合 ${ht.xg_total}）</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">半場主／和／客</div>
+          <div class="fx-metric-val">${pct(ht.probs?.H, 0)} / ${pct(ht.probs?.D, 0)} / ${pct(ht.probs?.A, 0)}</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">半大 0.5 / 半大 1.5</div>
+          <div class="fx-metric-val">${pct(ht.over_05, 0)} / ${pct(ht.over_15, 0)}</div>
+        </div>
+        <div>
+          <div class="fx-metric-lbl">雙隊近5半場入/失（近10有球%）</div>
+          <div class="fx-metric-val">${htH.ht_gf5 != null ? `${htH.ht_gf5}/${htH.ht_ga5}` : "-"} vs ${htA.ht_gf5 != null ? `${htA.ht_gf5}/${htA.ht_ga5}` : "-"}${htH.ht_o05_rate10 != null ? ` (${pct(htH.ht_o05_rate10, 0)}/${pct(htA.ht_o05_rate10, 0)})` : ""}</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:12px; font-size:12px;">
+        <span class="text-muted">最常見半場波膽：</span> ${topScHtml}
+      </div>
+
+      <div class="two-col">
+        <div>
+          <div style="font-size:13px; font-weight:700; margin-bottom:8px;">💰 半場盤口價值表（FHA / FHL · 50/50 融合）</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>選項</th><th>勝率</th><th>公平</th><th>賠率</th><th>去水</th><th>EV</th><th>凱利</th></tr>
+              </thead>
+              <tbody>${htMktRows}</tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:13px; font-weight:700; margin-bottom:8px;">⚽ 半場大細公平賠率表（0.5 ～ 2.0 球）</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>半場線</th><th>半大%</th><th>半大公平</th><th>走盤%</th><th>半細%</th><th>半細公平</th></tr>
+              </thead>
+              <tbody>${htOuRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>`;
 }
 
 function renderDetailedAnalysis(an) {
@@ -1936,6 +2459,8 @@ function renderDetailedAnalysis(an) {
         </table>
       </div>
     </div>
+
+    ${renderHalfTimeDetailCard(an)}
 
     <div class="two-col">
       ${
@@ -2765,13 +3290,15 @@ async function handleScreenshotUpload(ev) {
   }
 }
 
-/* ---------------- Cloudflare Worker Live HKJC Football Odds (HAD / HIL / HDC / CHL) ---------------- */
+/* ---------------- Cloudflare Worker Live HKJC Football Odds (HAD / HIL / HDC / CHL / FHA / FHL) ---------------- */
 const HKJC_WORKER_STORAGE = "hkjc_worker_proxy_url";
 const HKJC_FB_POOL_BATCHES = [
   ["HAD", "EHA"],
   ["HIL", "EHL"],
   ["HDC", "EDC"],
   ["CHL", "ECH"],
+  ["FHA"],
+  ["FHL"],
 ];
 const HKJC_FB_MATCH_LIST_QUERY =
   "query matchList($startIndex: Int, $endIndex: Int,$startDate: String, $endDate: String, " +
@@ -2927,6 +3454,21 @@ function extractFlatOddsFromHkjcMatchJS(rawMatch) {
       if (lv !== null && coVal && cuVal) {
         out.CORNER_LINE = lv; out.CO = coVal; out.CU = cuVal;
       }
+    } else if (ot === "FHA") {
+      const ln = lines.find((x) => x.main) || lines[0];
+      const cm = parseCombs(ln);
+      if (cm.H && cm.D && cm.A) {
+        out.HT_H = cm.H; out.HT_D = cm.D; out.HT_A = cm.A;
+      }
+    } else if (ot === "FHL") {
+      const ln = lines.find((x) => x.main) || lines[0];
+      const lv = parseHkjcCondLineJS(ln.condition);
+      const cm = parseCombs(ln);
+      const hoVal = cm.H || cm.HIGH || cm.O;
+      const huVal = cm.L || cm.LOW || cm.U;
+      if (lv !== null && hoVal && huVal) {
+        out.HT_OU_LINE = lv; out.HT_O = hoVal; out.HT_U = huVal;
+      }
     }
   }
   return out;
@@ -2972,12 +3514,12 @@ async function fetchLiveFootballOddsFromWorker() {
     bar.style.display = "block";
     bar.style.background = "var(--sky-bg)";
     bar.style.color = "var(--accent)";
-    bar.textContent = "⚡ 正透過 Cloudflare Worker 抓取馬會足球實盤（主客和 / 大小球 / 讓球 / 角球）...";
+    bar.textContent = "⚡ 正透過 Cloudflare Worker 抓取馬會足球實盤（主客和 / 大小球 / 讓球 / 角球 / 半場 FHA・FHL）...";
   }
 
   try {
     const mergedRaw = {};
-    // Fetch 4 whitelisted paired batches across first 2 pages (up to 50 live HKJC matches) in parallel
+    // Fetch paired batches + Half-Time FHA/FHL across first 2 pages in parallel (tolerant per-batch)
     const tasks = [];
     for (const batch of HKJC_FB_POOL_BATCHES) {
       for (let page = 0; page < 2; page++) {
@@ -2985,7 +3527,7 @@ async function fetchLiveFootballOddsFromWorker() {
       }
     }
 
-    const responses = await Promise.all(
+    const settled = await Promise.allSettled(
       tasks.map(async ({ batch, startIndex, endIndex }) => {
         const resp = await fetch(workerUrl, {
           method: "POST",
@@ -3018,6 +3560,11 @@ async function fetchLiveFootballOddsFromWorker() {
         return await resp.json();
       })
     );
+    const responses = settled.filter((x) => x.status === "fulfilled").map((x) => x.value);
+    if (!responses.length) {
+      const firstErr = settled.find((x) => x.status === "rejected")?.reason;
+      throw firstErr || new Error("無法連線 Worker");
+    }
 
     for (const body of responses) {
       const list = body?.data?.matches || [];
@@ -3065,7 +3612,15 @@ async function fetchLiveFootballOddsFromWorker() {
         flat.AHA ?? item.odds.AHA ?? null,
         flat.CORNER_LINE ?? item.odds.CORNER_LINE ?? null,
         flat.CO ?? item.odds.CO ?? null,
-        flat.CU ?? item.odds.CU ?? null
+        flat.CU ?? item.odds.CU ?? null,
+        {
+          htH: flat.HT_H ?? item.odds.HT_H ?? null,
+          htD: flat.HT_D ?? item.odds.HT_D ?? null,
+          htA: flat.HT_A ?? item.odds.HT_A ?? null,
+          htOuLine: flat.HT_OU_LINE ?? item.odds.HT_OU_LINE ?? null,
+          htO: flat.HT_O ?? item.odds.HT_O ?? null,
+          htU: flat.HT_U ?? item.odds.HT_U ?? null,
+        }
       );
       const src = String(item.source || "");
       if (!src.includes("HKJC即時")) {
@@ -3092,7 +3647,7 @@ async function fetchLiveFootballOddsFromWorker() {
       bar.style.color = matchedCount > 0 ? "var(--emerald)" : "var(--gold)";
       bar.textContent =
         matchedCount > 0
-          ? `✅ 已直連馬會實盤（掃描 ${hkjcMatches.length} 場）：成功即時覆蓋 ${matchedCount} 場賽事之主客和／大小／讓球／角球賠率並重算全部 EV 與風控！`
+          ? `✅ 已直連馬會實盤（掃描 ${hkjcMatches.length} 場）：成功即時覆蓋 ${matchedCount} 場賽事之全場及半場 (FHA/FHL) 賠率並重算全部 EV 與風控！`
           : `ℹ️ 已掃描馬會 ${hkjcMatches.length} 場實盤，但目前暫未對齊到本頁篩選範圍內之 16 項聯賽賽事。`;
     }
     showToast(`✅ 馬會實盤即時更新 ${matchedCount} 場！`);

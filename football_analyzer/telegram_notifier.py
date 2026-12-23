@@ -79,6 +79,12 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
             corner_line=fx.get("corner_line"),
             odds_co=fx.get("odds_co"),
             odds_cu=fx.get("odds_cu"),
+            odds_ht_h=fx.get("odds_ht_h"),
+            odds_ht_d=fx.get("odds_ht_d"),
+            odds_ht_a=fx.get("odds_ht_a"),
+            ht_ou_line=fx.get("ht_ou_line"),
+            odds_ht_o=fx.get("odds_ht_o"),
+            odds_ht_u=fx.get("odds_ht_u"),
             match_date=date_str,
         )
         items.append(
@@ -93,6 +99,12 @@ def _collect_analyzed_fixtures(days_window: int = 5) -> list[dict[str, Any]]:
                     "A": fx.get("odds_a"),
                     "O25": fx.get("odds_o25"),
                     "U25": fx.get("odds_u25"),
+                    "HT_H": fx.get("odds_ht_h"),
+                    "HT_D": fx.get("odds_ht_d"),
+                    "HT_A": fx.get("odds_ht_a"),
+                    "HT_OU_LINE": fx.get("ht_ou_line"),
+                    "HT_O": fx.get("odds_ht_o"),
+                    "HT_U": fx.get("odds_ht_u"),
                 },
                 "analysis": an,
             }
@@ -247,6 +259,38 @@ def build_telegram_messages(
                 f"• <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> ({_esc(dt_label)})\n"
                 f"  傾向：<b>{_esc(an['top_pick']['label'])}</b> ({an['top_pick']['prob']*100:.0f}%) ｜ "
                 f"xG {g['xg_home']}-{g['xg_away']} ｜ 大2.5 {g['over_25']*100:.0f}%{cup_note}"
+            )
+
+    # Half-Time Value Picks (standalone FHA / FHL single-match opportunities, never replacing full-time anchors)
+    ht_picks: list[dict[str, Any]] = []
+    for it in items:
+        ht = (it["analysis"].get("halftime") or {})
+        hbv = ht.get("best_ht_bet")
+        if not hbv or hbv.get("ev") is None or hbv.get("book_odds") is None:
+            continue
+        if float(hbv["ev"]) < min_ev or float(hbv["book_odds"]) < 1.35:
+            continue
+        if hbv.get("high_odds_draw_or_longshot_warning"):
+            continue
+        ht_picks.append(it)
+    ht_picks.sort(key=lambda x: float(x["analysis"]["halftime"]["best_ht_bet"]["ev"]), reverse=True)
+    if ht_picks:
+        lines.append("")
+        lines.append(f"<b>⏱️ 半場精選值博（FHA 半場主客和／FHL 半場大細 · 50/50 融合 EV ≥+{min_ev*100:.0f}%，僅宜單場）</b>")
+        for idx, it in enumerate(ht_picks[:4], start=1):
+            an = it["analysis"]
+            ht = an["halftime"]
+            hbv = ht["best_ht_bet"]
+            dt_label = f"{it['date'][5:]} {it['time']} HKT".strip() if it.get("time") else it["date"][5:]
+            h_zh = to_zh(an["home_team"])
+            a_zh = to_zh(an["away_team"])
+            tempo_s = " / ".join(t["text"] for t in (ht.get("tempo_tags") or [])[:2])
+            tempo_part = f" ｜ {_esc(tempo_s)}" if tempo_s else ""
+            lines.append(
+                f"{idx}. <b>[{_esc(it['league_zh'])}] {_esc(h_zh)} vs {_esc(a_zh)}</b> <i>({_esc(dt_label)})</i>\n"
+                f"   🎯 <b>{_esc(hbv['label'])}</b> @{hbv['book_odds']:.2f} "
+                f"(勝率 {hbv['model_prob']*100:.0f}% / 公平 {hbv['fair_odds']:.2f}) ｜ <b>EV +{hbv['ev']*100:.1f}%</b> ｜ 凱利 {hbv['kelly_pct']:.1f}%\n"
+                f"   ⏱️ 半場 xG {ht['xg_home']}-{ht['xg_away']} ｜ 半大0.5 {ht['over_05']*100:.0f}% · 半大1.5 {ht['over_15']*100:.0f}%{tempo_part}"
             )
 
     lines.append("")

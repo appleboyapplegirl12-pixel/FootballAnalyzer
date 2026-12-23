@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=12" />
+  <link rel="stylesheet" href="static/styles.css?v=14" />
 </head>
 <body>
   <header class="topbar">
@@ -65,7 +65,7 @@
 
       <div class="card" style="padding:11px 14px; margin-bottom:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:13px; font-weight:700;">⚡ 馬會實盤直連：2 秒即時抓取最新主客和／大小球／讓球／角球賠率並重算風控 EV</span>
+          <span style="font-size:13px; font-weight:700;">⚡ 馬會實盤直連：2 秒即時抓取最新主客和／大小球／讓球／角球／半場 (FHA・FHL) 賠率並重算風控 EV</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <button id="btn-fb-live-worker" type="button" class="btn btn-primary btn-sm" style="background:linear-gradient(135deg,#10b981,#0ea5e9); color:#04131c; border:none;" onclick="fetchLiveFootballOddsFromWorker()">⚡ 2秒抓馬會實盤</button>
             <button type="button" class="btn btn-sm" onclick="toggleFbWorkerBox()">🌐 <span id="fb-worker-badge">設定 Worker</span></button>
@@ -157,6 +157,14 @@
         <label class="field checkbox-field">
           <input id="filter-parlay-only" type="checkbox" onchange="loadFixtures()" />
           <span>🛡️ 僅過關穩膽（勝率≥55%·EV≥+6%）</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-lineup-confirmed" type="checkbox" onchange="loadFixtures()" />
+          <span>✅ 僅已確認正選</span>
+        </label>
+        <label class="field checkbox-field">
+          <input id="filter-ht-value" type="checkbox" onchange="loadFixtures()" />
+          <span>⏱️ 僅有半場值博 (EV≥+4%)</span>
         </label>
       </div>
 
@@ -318,6 +326,39 @@
             <label>細角賠率</label>
             <input id="an-odd-cu" type="number" step="0.01" min="1.01" placeholder="1.90" />
           </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>半場主 (FHA)</label>
+            <input id="an-odd-ht-h" type="number" step="0.01" min="1.01" placeholder="2.45" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>半場和 (FHA)</label>
+            <input id="an-odd-ht-d" type="number" step="0.01" min="1.01" placeholder="2.15" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>半場客 (FHA)</label>
+            <input id="an-odd-ht-a" type="number" step="0.01" min="1.01" placeholder="4.20" />
+          </div>
+          <div class="field" style="min-width:118px;">
+            <label>半場大細 (FHL)</label>
+            <select id="an-ht-ou-line">
+              <option value="AUTO">自動推薦線</option>
+              <option value="0.5">0.5 球</option>
+              <option value="0.75">0.5/1 球</option>
+              <option value="1.0">1 球 (走盤)</option>
+              <option value="1.25">1/1.5 球</option>
+              <option value="1.5">1.5 球</option>
+              <option value="1.75">1.5/2 球</option>
+              <option value="2.0">2 球 (走盤)</option>
+            </select>
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>半場大賠率</label>
+            <input id="an-odd-ht-o" type="number" step="0.01" min="1.01" placeholder="1.90" />
+          </div>
+          <div class="field" style="min-width:85px; width:90px;">
+            <label>半場細賠率</label>
+            <input id="an-odd-ht-u" type="number" step="0.01" min="1.01" placeholder="1.85" />
+          </div>
           <div class="field" style="min-width:110px;">
             <label>&nbsp;</label>
             <button type="button" class="btn btn-primary" onclick="runMatchAnalysis()">⚡ 即時分析</button>
@@ -461,6 +502,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=15"></script>
+  <script src="static/app.js?v=17"></script>
 </body>
 </html>

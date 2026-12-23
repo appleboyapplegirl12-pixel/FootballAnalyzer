@@ -252,6 +252,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 corner_line=fx.get("corner_line"),
                 odds_co=fx.get("odds_co"),
                 odds_cu=fx.get("odds_cu"),
+                odds_ht_h=fx.get("odds_ht_h"),
+                odds_ht_d=fx.get("odds_ht_d"),
+                odds_ht_a=fx.get("odds_ht_a"),
+                ht_ou_line=fx.get("ht_ou_line"),
+                odds_ht_o=fx.get("odds_ht_o"),
+                odds_ht_u=fx.get("odds_ht_u"),
                 match_date=fx.get("date"),
             )
             best_bet = analysis["best_value_bet"]
@@ -328,6 +334,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception:
             corner_line = None
 
+        ht_line_raw = (qs.get("ht_ou_line") or [None])[0]
+        try:
+            ht_ou_line = round(float(ht_line_raw), 2) if (ht_line_raw and ht_line_raw != "AUTO" and 0.5 <= float(ht_line_raw) <= 3.0) else None
+        except Exception:
+            ht_ou_line = None
+
         res = analyzer.analyze_match(
             home=home,
             away=away,
@@ -343,6 +355,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             corner_line=corner_line,
             odds_co=_parse_opt_float((qs.get("odds_co") or [None])[0]),
             odds_cu=_parse_opt_float((qs.get("odds_cu") or [None])[0]),
+            odds_ht_h=_parse_opt_float((qs.get("odds_ht_h") or [None])[0]),
+            odds_ht_d=_parse_opt_float((qs.get("odds_ht_d") or [None])[0]),
+            odds_ht_a=_parse_opt_float((qs.get("odds_ht_a") or [None])[0]),
+            ht_ou_line=ht_ou_line,
+            odds_ht_o=_parse_opt_float((qs.get("odds_ht_o") or [None])[0]),
+            odds_ht_u=_parse_opt_float((qs.get("odds_ht_u") or [None])[0]),
         )
         self._send_json({"ok": True, "analysis": res})
 

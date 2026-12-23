@@ -54,12 +54,14 @@ HKJC_HEADERS = {
     ),
 }
 
-# Exact paired pool batches whitelisted by bet.hkjc.com frontend (`qi()` in main bundle)
+# Exact paired pool batches whitelisted by bet.hkjc.com frontend (`qi()` in main bundle) + Half-Time FHA/FHL
 DEFAULT_POOL_BATCHES: tuple[tuple[str, ...], ...] = (
     ("HAD", "EHA"),
     ("HIL", "EHL"),
     ("HDC", "EDC"),
     ("CHL", "ECH"),
+    ("FHA",),
+    ("FHL",),
 )
 
 # Exact live-verified HKJC frontend `matchList` GraphQL query (`[FBOddsType]!`, verified against info.cld.hkjc.com).
@@ -591,8 +593,9 @@ class HKJCFootballClient:
                 body, err = self._query_with_retry(payload)
                 if err:
                     errors.append(f"batch={odds_types} page={page+1}: {err}")
-                    # Stop further pagination on schema/whitelist rejections
-                    if "schema/whitelist" in err:
+                    # Stop immediately if core pools fail schema/whitelist, but keep already-fetched matches
+                    # if an optional secondary batch (e.g. FHA/FHL) is rejected.
+                    if "schema/whitelist" in err and not merged_raw:
                         return {
                             "ok": False,
                             "matches": [],
@@ -768,10 +771,13 @@ def evaluate_hkjc_match_with_analysis(
     )
 
     evaluated_markets: list[dict[str, Any]] = []
+    ht_evaluated_markets: list[dict[str, Any]] = []
     had_line = _select_line_for_pool(pools.get("HAD") or [])
     hil_line = _select_line_for_pool(pools.get("HIL") or [], preferred_line=2.5)
     hdc_line = _select_line_for_pool(pools.get("HDC") or [])
     chl_line = _select_line_for_pool(pools.get("CHL") or [])
+    fha_line = _select_line_for_pool(pools.get("FHA") or [])
+    fhl_line = _select_line_for_pool(pools.get("FHL") or [])
 
     had_odds = had_line["odds"] if had_line else {}
     hil_odds = hil_line["odds"] if hil_line else {}
@@ -981,11 +987,73 @@ def evaluate_hkjc_match_with_analysis(
                 )
             )
 
+    # 5. Half-Time FHA (1X2) & FHL (O/U) evaluated separately so 45m variance never displaces full-time Parlay Anchor
+    ht_info = model_analysis.get("halftime") or {}
+    ht_probs = ht_info.get("probs") or {}
+    if fha_line and ht_probs:
+        fha_labels = {
+            "H": ("HT_H", f"半場主勝 ({home_zh})"),
+            "D": ("HT_D", "半場和局 (HT Draw)"),
+            "A": ("HT_A", f"半場客勝 ({away_zh})"),
+        }
+        for sel_code, (ht_sel, ht_lbl) in fha_labels.items():
+            if sel_code in fha_line["odds"] and sel_code in fha_line["fair_probs"] and sel_code in ht_probs:
+                ht_evaluated_markets.append(
+                    _build_blended_item(
+                        market="HT_1X2",
+                        selection=ht_sel,
+                        label=ht_lbl,
+                        raw_model_prob=float(ht_probs[sel_code]),
+                        hkjc_odds=fha_line["odds"][sel_code],
+                        fair_market_prob=fha_line["fair_probs"][sel_code],
+                        overround=fha_line["overround"],
+                    )
+                )
+
+    if fhl_line and fhl_line.get("line") is not None and ht_info:
+        ht_line_g = float(fhl_line["line"])
+        ht_line_lbl = fhl_line["condition_raw"] or f"{ht_line_g:g}"
+        raw_ho, raw_hu, ht_push = _lookup_ht_ou_probs_from_analysis(ht_info, ht_line_g)
+        if raw_ho is not None and "O" in fhl_line["odds"]:
+            ht_evaluated_markets.append(
+                _build_blended_item(
+                    market="HT_OU",
+                    selection="HT_O",
+                    label=f"半場大 > {ht_line_lbl}",
+                    raw_model_prob=raw_ho,
+                    hkjc_odds=fhl_line["odds"]["O"],
+                    fair_market_prob=fhl_line["fair_probs"]["O"],
+                    overround=fhl_line["overround"],
+                    p_push=ht_push,
+                    line_val=ht_line_g,
+                )
+            )
+        if raw_hu is not None and "U" in fhl_line["odds"]:
+            ht_evaluated_markets.append(
+                _build_blended_item(
+                    market="HT_OU",
+                    selection="HT_U",
+                    label=f"半場細 < {ht_line_lbl}",
+                    raw_model_prob=raw_hu,
+                    hkjc_odds=fhl_line["odds"]["U"],
+                    fair_market_prob=fhl_line["fair_probs"]["U"],
+                    overround=fhl_line["overround"],
+                    p_push=ht_push,
+                    line_val=ht_line_g,
+                )
+            )
+
     best_bet, flagged_longshot = select_best_value_bet(evaluated_markets)
     qualifying_signals = [
         m for m in evaluated_markets if m.get("ev") is not None and float(m["ev"]) >= min_ev
     ]
     qualifying_signals.sort(key=lambda x: float(x["ev"]), reverse=True)
+
+    best_ht_bet, _ = select_best_value_bet(ht_evaluated_markets)
+    ht_qualifying_signals = [
+        m for m in ht_evaluated_markets if m.get("ev") is not None and float(m["ev"]) >= min_ev
+    ]
+    ht_qualifying_signals.sort(key=lambda x: float(x["ev"]), reverse=True)
 
     return {
         "match_id": parsed_hkjc_match.get("match_id", ""),
@@ -1008,6 +1076,9 @@ def evaluate_hkjc_match_with_analysis(
         "qualifying_signals": qualifying_signals,
         "best_value_bet": best_bet,
         "flagged_longshot_bet": flagged_longshot,
+        "ht_markets": ht_evaluated_markets,
+        "ht_qualifying_signals": ht_qualifying_signals,
+        "best_ht_bet": best_ht_bet,
         "is_parlay_anchor": bool(best_bet and best_bet.get("is_parlay_anchor")),
         "high_odds_draw_or_longshot_warning": bool(
             best_bet and best_bet.get("high_odds_draw_or_longshot_warning")
@@ -1137,6 +1208,52 @@ def _lookup_corner_probs_from_analysis(
     return None, None, 0.0
 
 
+def _lookup_ht_ou_probs_from_analysis(
+    ht_info: dict[str, Any],
+    line: float,
+) -> tuple[float | None, float | None, float]:
+    """Extract exact raw Half-Time Over/Under probabilities for `line` from HalfTimePoissonModel output."""
+    for row in ht_info.get("ou_table") or []:
+        if row.get("line") is not None and abs(float(row["line"]) - line) < 0.01:
+            return float(row["over_prob"]), float(row["under_prob"]), float(row.get("push_prob", 0.0))
+
+    mat = ht_info.get("score_matrix")
+    if isinstance(mat, list) and mat:
+        q = round(line * 4.0)
+        l1, l2 = ((q - 1) / 4.0, (q + 1) / 4.0) if q % 2 != 0 else (q / 4.0, q / 4.0)
+        tot = sum(float(v) for row in mat for v in row)
+        if tot > 0:
+            wo = hw_o = po = hl_o = lo = 0.0
+            for i, row in enumerate(mat):
+                for j, val in enumerate(row):
+                    p = float(val) / tot
+                    s = i + j
+                    r1 = 1 if s > l1 + 1e-6 else (-1 if s < l1 - 1e-6 else 0)
+                    r2 = 1 if s > l2 + 1e-6 else (-1 if s < l2 - 1e-6 else 0)
+                    if r1 > 0 and r2 > 0:
+                        wo += p
+                    elif (r1 > 0 and r2 == 0) or (r2 > 0 and r1 == 0):
+                        hw_o += p
+                    elif r1 == 0 and r2 == 0:
+                        po += p
+                    elif (r1 < 0 and r2 == 0) or (r2 < 0 and r1 == 0):
+                        hl_o += p
+                    else:
+                        lo += p
+            win_eq = wo + 0.5 * hw_o
+            loss_eq = lo + 0.5 * hl_o
+            act = win_eq + loss_eq
+            if act > 1e-6:
+                o_p = win_eq / act
+                return round(o_p, 4), round(1.0 - o_p, 4), round(po, 4)
+
+    if abs(line - 0.5) < 0.01 and ht_info.get("over_05") is not None:
+        return float(ht_info["over_05"]), float(ht_info.get("under_05", 1.0 - float(ht_info["over_05"]))), 0.0
+    if abs(line - 1.5) < 0.01 and ht_info.get("over_15") is not None:
+        return float(ht_info["over_15"]), float(ht_info.get("under_15", 1.0 - float(ht_info["over_15"]))), 0.0
+    return None, None, 0.0
+
+
 def extract_hkjc_fixture_odds(parsed_hkjc_match: dict[str, Any]) -> dict[str, Any]:
     """Convert parsed HKJC pools into the flat odds dict format used by `data_fetcher.py`."""
     pools = parsed_hkjc_match.get("pools") or {}
@@ -1144,6 +1261,8 @@ def extract_hkjc_fixture_odds(parsed_hkjc_match: dict[str, Any]) -> dict[str, An
     hil25 = _select_line_for_pool(pools.get("HIL") or [], preferred_line=2.5)
     hdc = _select_line_for_pool(pools.get("HDC") or [])
     chl = _select_line_for_pool(pools.get("CHL") or [])
+    fha = _select_line_for_pool(pools.get("FHA") or [])
+    fhl = _select_line_for_pool(pools.get("FHL") or [])
 
     out: dict[str, Any] = {}
     if had:
@@ -1161,6 +1280,14 @@ def extract_hkjc_fixture_odds(parsed_hkjc_match: dict[str, Any]) -> dict[str, An
         out["corner_line"] = chl["line"]
         out["odds_co"] = chl["odds"].get("O")
         out["odds_cu"] = chl["odds"].get("U")
+    if fha:
+        out["odds_ht_h"] = fha["odds"].get("H")
+        out["odds_ht_d"] = fha["odds"].get("D")
+        out["odds_ht_a"] = fha["odds"].get("A")
+    if fhl and fhl.get("line") is not None:
+        out["ht_ou_line"] = fhl["line"]
+        out["odds_ht_o"] = fhl["odds"].get("O")
+        out["odds_ht_u"] = fhl["odds"].get("U")
     return out
 
 
@@ -1224,6 +1351,12 @@ def run_hkjc_live_scan(
             corner_line=flat_odds.get("corner_line"),
             odds_co=flat_odds.get("odds_co"),
             odds_cu=flat_odds.get("odds_cu"),
+            odds_ht_h=flat_odds.get("odds_ht_h"),
+            odds_ht_d=flat_odds.get("odds_ht_d"),
+            odds_ht_a=flat_odds.get("odds_ht_a"),
+            ht_ou_line=flat_odds.get("ht_ou_line"),
+            odds_ht_o=flat_odds.get("odds_ht_o"),
+            odds_ht_u=flat_odds.get("odds_ht_u"),
             match_date=pm.get("date") or None,
         )
         ev_res = evaluate_hkjc_match_with_analysis(

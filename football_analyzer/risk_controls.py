@@ -281,7 +281,9 @@ def evaluate_parlay_anchor(
     ev = best_bet.get("ev")
     prob = best_bet.get("model_prob")
 
-    # Rule A: Strictly forbid Draws and high-odds longshots / warned signals
+    # Rule A: Strictly forbid Half-Time markets, Draws, and high-odds longshots / warned signals
+    if mtype in ("HT_1X2", "HT_OU"):
+        reasons.append("半場盤口（45分鐘方差較高）僅宜單場，不作過關穩膽")
     if mtype == "1X2" and sel == "D":
         reasons.append("和局不作過關穩膽")
     if best_bet.get("high_odds_draw_or_longshot_warning") or best_bet.get("high_volatility_warning"):

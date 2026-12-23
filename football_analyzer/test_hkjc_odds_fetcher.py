@@ -321,6 +321,158 @@ class TestHKJCClientBatchRetryAndGuardrails(unittest.TestCase):
         self.assertGreater(bv["ev"], 0.06)
         self.assertTrue(bv["is_parlay_anchor"])
 
+    def test_halftime_fha_fhl_parsing_blending_and_parlay_exclusion(self) -> None:
+        raw = {
+            "id": "M_HT1",
+            "kickOffTime": "2026-12-23T22:00:00+08:00",
+            "tournament": {"code": "EPL", "name_ch": "英超"},
+            "homeTeam": {"name_ch": "阿仙奴", "name_en": "Arsenal"},
+            "awayTeam": {"name_ch": "富咸", "name_en": "Fulham"},
+            "foPools": [
+                {
+                    "oddsType": "HAD",
+                    "status": "SELL",
+                    "lines": [
+                        {
+                            "lineId": "1",
+                            "status": "SELL",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "1.75"},
+                                {"str": "D", "status": "SELL", "currentOdds": "3.60"},
+                                {"str": "A", "status": "SELL", "currentOdds": "4.60"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "oddsType": "FHA",
+                    "status": "SELL",
+                    "lines": [
+                        {
+                            "lineId": "2",
+                            "status": "SELL",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "2.20"},
+                                {"str": "D", "status": "SELL", "currentOdds": "2.25"},
+                                {"str": "A", "status": "SELL", "currentOdds": "4.80"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "oddsType": "FHL",
+                    "status": "SELL",
+                    "lines": [
+                        {
+                            "lineId": "3",
+                            "status": "SELL",
+                            "condition": "1.0/1.5",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "2.15"},
+                                {"str": "L", "status": "SELL", "currentOdds": "1.65"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        }
+        pm = parse_hkjc_match_pools(raw)
+        self.assertIn("FHA", pm["pools"])
+        self.assertIn("FHL", pm["pools"])
+        self.assertAlmostEqual(pm["pools"]["FHL"][0]["line"], 1.25)
+
+        flat = extract_hkjc_fixture_odds(pm)
+        self.assertAlmostEqual(flat["odds_ht_h"], 2.20)
+        self.assertAlmostEqual(flat["odds_ht_d"], 2.25)
+        self.assertAlmostEqual(flat["ht_ou_line"], 1.25)
+        self.assertAlmostEqual(flat["odds_ht_o"], 2.15)
+
+        # Evaluate with strong fast-start HT probabilities; ensure HT best pick does NOT displace FT anchor
+        model_an = {
+            "league": "E0",
+            "home_team": "Arsenal",
+            "away_team": "Fulham",
+            "elo": {"home": 1760.0, "away": 1560.0},
+            "ensemble": {"H": 0.68, "D": 0.19, "A": 0.13},
+            "submodels": {
+                "poisson": {"H": 0.68, "D": 0.19, "A": 0.13},
+                "elo": {"H": 0.67, "D": 0.20, "A": 0.13},
+                "ml": {"H": 0.69, "D": 0.18, "A": 0.13},
+            },
+            "goals": {"xg_home": 2.15, "xg_away": 0.75, "xg_total": 2.90},
+            "halftime": {
+                "available": True,
+                "xg_home": 1.05,
+                "xg_away": 0.35,
+                "xg_total": 1.40,
+                "probs": {"H": 0.56, "D": 0.31, "A": 0.13},
+                "ou_table": [
+                    {"line": 1.25, "over_prob": 0.62, "under_prob": 0.38, "push_prob": 0.0},
+                ],
+            },
+        }
+        res = evaluate_hkjc_match_with_analysis(pm, model_an, model_weight=0.50, min_ev=0.06)
+        self.assertEqual(res["best_value_bet"]["market"], "1X2")  # Full-time untouched
+        self.assertEqual(len(res["ht_markets"]), 5)
+        hbv = res["best_ht_bet"]
+        self.assertIsNotNone(hbv)
+        self.assertIn(hbv["market"], ("HT_1X2", "HT_OU"))
+        self.assertGreater(hbv["ev"], 0.06)
+        # Half-Time bets must NEVER be marked as Parlay Anchor
+        self.assertFalse(hbv["is_parlay_anchor"])
+        self.assertTrue(any("半場盤口" in r for r in hbv["parlay_anchor_reject_reasons"]))
+
+    def test_optional_ht_batch_whitelist_error_preserves_ft_matches(self) -> None:
+        def _mixed_transport(payload: dict[str, Any]) -> dict[str, Any]:
+            ots = (payload.get("variables") or {}).get("fbOddsTypes") or []
+            if "HAD" in ots:
+                return {
+                    "data": {
+                        "matches": [
+                            {
+                                "id": "M_KEEP",
+                                "kickOffTime": "2026-12-23T22:00:00+08:00",
+                                "tournament": {"code": "EPL", "name_ch": "英超"},
+                                "homeTeam": {"name_ch": "阿仙奴", "name_en": "Arsenal"},
+                                "awayTeam": {"name_ch": "富咸", "name_en": "Fulham"},
+                                "foPools": [
+                                    {
+                                        "oddsType": "HAD",
+                                        "status": "SELL",
+                                        "lines": [
+                                            {
+                                                "lineId": "1",
+                                                "status": "SELL",
+                                                "main": True,
+                                                "combinations": [
+                                                    {"str": "H", "status": "SELL", "currentOdds": "1.60"},
+                                                    {"str": "D", "status": "SELL", "currentOdds": "3.80"},
+                                                    {"str": "A", "status": "SELL", "currentOdds": "5.00"},
+                                                ],
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                }
+            return {"errors": [{"message": "WHITELIST_ERROR"}]}
+
+        cli = HKJCFootballClient(
+            pool_batches=(("HAD",), ("FHA",), ("FHL",)),
+            max_retries=1,
+            request_delay_sec=0.0,
+            transport=_mixed_transport,
+        )
+        res = cli.fetch_matches()
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["matches"]), 1)
+        self.assertIn("HAD", res["matches"][0]["pools"])
+
 
 if __name__ == "__main__":
     unittest.main()
