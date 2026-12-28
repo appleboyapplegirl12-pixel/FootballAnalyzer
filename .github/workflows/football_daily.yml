@@ -135,5 +135,5 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/racing/?r=${{ github.run_id }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ vars.RACING_PAGES_REPO || 'FootballAnalyzer' }}/racing/index.html?r=${{ github.run_id }}
         run: python racing_analyzer/telegram_notifier.py

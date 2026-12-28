@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "race_date": "2026-12-29",
+  "venue_code": "HV",
+  "cache_key": "2026-12-29_HV_c627c09c14e5",
+  "scratched_hash": "c627c09c14e5",
+  "snapshot_timestamp": "2026-12-27T18:45:05.983479+08:00",
+  "updated_at": "2026-12-27 18:45 HKT",
+  "locked": false,
+  "total_scratched": 0,
+  "by_race": {},
+  "details_by_race": {},
+  "needs_review_races": [],
+  "legs_replaced_races": [],
+  "history": [
+    {
+      "timestamp": "2026-12-27T18:40:57.087219+08:00",
+      "updated_at": "2026-12-27 18:40 HKT",
+      "prev_scratched_hash": null,
+      "scratched_hash": "c627c09c14e5",
+      "total_scratched": 0,
+      "added_by_race": {},
+      "by_race": {},
+      "needs_review_races": [],
+      "legs_replaced_races": []
+    }
+  ]
+}

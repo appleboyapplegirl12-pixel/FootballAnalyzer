@@ -188,6 +188,40 @@
       background: rgba(244, 63, 94, 0.12);
       border-color: rgba(244, 63, 94, 0.38);
     }
+    .review-day-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 12px;
+      overflow: hidden;
+    }
+    .review-day-head {
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      cursor: pointer;
+      background: rgba(23, 35, 59, 0.65);
+      border-bottom: 1px solid transparent;
+      transition: background 0.15s ease;
+    }
+    .review-day-head:hover {
+      background: rgba(30, 49, 82, 0.72);
+    }
+    .review-day-card.open .review-day-head {
+      border-bottom-color: var(--border);
+    }
+    .review-day-body {
+      padding: 14px 16px;
+    }
+    .review-metrics-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
     @media (max-width: 900px) {
       .env-grid { grid-template-columns: repeat(2, 1fr); }
     }
@@ -208,6 +242,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <a href="https://appleboyapplegirl12-pixel.github.io/AutoStockScreener/" class="btn btn-sm" style="text-decoration:none; border-color:#38bdf8; color:#7dd3fc;">📈 股票戰情室</a>
       <a href="../" class="btn btn-sm" style="text-decoration:none;">⚽ 切換足球分析</a>
       <div id="race-status-pill" class="status-pill">正在載入賽馬排位...</div>
       <button type="button" class="btn btn-primary btn-sm" onclick="reloadRacingSnapshot()">☁️ 重新整理</button>
@@ -219,6 +254,7 @@
       <button type="button" class="tab-btn active" data-tab="card" onclick="switchRaceTab('card')">🏇 逐場排位分析</button>
       <button type="button" class="tab-btn" data-tab="best" onclick="switchRaceTab('best')">🔥 全日重心精選</button>
       <button type="button" class="tab-btn" data-tab="leaders" onclick="switchRaceTab('leaders')">🏆 騎練近況榜</button>
+      <button type="button" class="tab-btn" data-tab="review" onclick="switchRaceTab('review')">📋 賽後檢討</button>
       <button type="button" class="tab-btn" data-tab="backtest" onclick="switchRaceTab('backtest')">📊 Walk-Forward 回測</button>
     </nav>
 
@@ -319,7 +355,14 @@
       </div>
     </section>
 
-    <!-- TAB 4: WALK-FORWARD BACKTEST -->
+    <!-- TAB 4: POST-RACE REVIEW -->
+    <section id="tab-review" class="tab-panel">
+      <div id="post-race-review-container">
+        <div class="card empty-state">正在載入賽後檢討報告...</div>
+      </div>
+    </section>
+
+    <!-- TAB 5: WALK-FORWARD BACKTEST -->
     <section id="tab-backtest" class="tab-panel">
       <div id="backtest-container">
         <div class="card empty-state">正在載入 Walk-Forward 歷史回測報告...</div>
@@ -328,6 +371,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=8"></script>
+  <script src="static/app.js?v=13"></script>
 </body>
 </html>

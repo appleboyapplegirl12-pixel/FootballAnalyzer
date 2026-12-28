@@ -202,6 +202,141 @@ PSR_RAIN_PROB_MAP = {
     "低": 15,
 }
 
+# Bilingual HKO warning classification rules (wet-track storm risk vs strong-wind advisory vs non-wet ignored)
+WET_TRACK_WARNING_CODES = frozenset({
+    "WRAIN", "WRAINA", "WRAINR", "WRAINB",
+    "WTS", "WTCSGNL", "WL",
+    "TC1", "TC3", "TC8NE", "TC8NW", "TC8SE", "TC8SW", "TC9", "TC10",
+})
+STRONG_WIND_WARNING_CODES = frozenset({"WMSGNL"})
+NON_WET_WARNING_CODES = frozenset({"WCOLD", "WHOT", "WFROST", "WFIRE", "WFIREY", "WFIRER"})
+
+WET_TRACK_WARNING_KEYWORDS = (
+    # Chinese
+    "暴雨", "黃雨", "紅雨", "黑雨", "雷暴", "熱帶氣旋", "颱風",
+    "烈風", "暴風", "八號", "九號", "十號", "風球", "山泥傾瀉",
+    # English
+    "rainstorm", "thunderstorm", "tropical cyclone", "typhoon",
+    "storm signal", "gale", "landslip",
+)
+STRONG_WIND_WARNING_KEYWORDS = (
+    # Chinese
+    "強烈季候風", "季候風",
+    # English
+    "strong monsoon", "monsoon",
+)
+NON_WET_WARNING_KEYWORDS = (
+    # Chinese
+    "寒冷", "乾燥", "酷熱", "霜凍", "火災危險",
+    # English
+    "cold weather", "dry", "very hot", "frost", "fire danger",
+)
+
+STRONG_WIND_ADVISORY_TEXT = "吹強風／留意直路風向"
+
+
+def classify_single_hko_warning(name: str, code: str = "") -> str:
+    """
+    Classify a single HKO weather warning (Chinese or English) into:
+      - 'wet_track'   : rainstorm / thunderstorm / tropical cyclone / typhoon / gale / storm signal
+      - 'strong_wind' : strong monsoon signal (advisory only; does NOT imply wet track)
+      - 'non_wet'     : cold / dry / very hot / frost / fire danger / other non-wet advisories
+    """
+    c = str(code or "").strip().upper()
+    n = str(name or "").strip()
+    n_low = n.lower()
+
+    # 1. Explicit wet-track / storm codes & keywords take highest priority
+    if c in WET_TRACK_WARNING_CODES or any(kw in n_low for kw in WET_TRACK_WARNING_KEYWORDS):
+        return "wet_track"
+
+    # 2. Strong Monsoon -> wind advisory only (never wetTrackRisk)
+    if c in STRONG_WIND_WARNING_CODES or any(kw in n_low for kw in STRONG_WIND_WARNING_KEYWORDS):
+        return "strong_wind"
+
+    # 3. Cold / dry / very hot / frost / fire danger -> non-wet (ignored for downgrade)
+    if c in NON_WET_WARNING_CODES or any(kw in n_low for kw in NON_WET_WARNING_KEYWORDS):
+        return "non_wet"
+
+    return "non_wet"
+
+
+def classify_hko_warnings(raw_or_list: Any) -> dict[str, Any]:
+    """
+    Unified bilingual classifier for HKO weather warnings.
+    Accepts:
+      - HKO warnsum dict: {'WMSGNL': {'code': 'WMSGNL', 'name': '...', 'actionCode': 'ISSUE'}, ...}
+      - list of warning dicts: [{'code': ..., 'name': ...}, ...]
+      - list of warning strings: ['強烈季候風信號', 'Cold Weather Warning']
+    Returns structured separation with `wet_track_risk`, `strong_wind_advisory`,
+    `has_rain_or_storm_warning` (alias of `wet_track_risk`), and categorized warning lists.
+    """
+    items: list[tuple[str, str]] = []
+    if isinstance(raw_or_list, dict):
+        # Support either raw HKO warnsum dict or pre-wrapped {'active_warnings': [...]}
+        if "active_warnings" in raw_or_list and isinstance(raw_or_list["active_warnings"], list):
+            for entry in raw_or_list["active_warnings"]:
+                if isinstance(entry, dict):
+                    nm = str(entry.get("name") or "").strip()
+                    cd = str(entry.get("code") or "").strip().upper()
+                    act = str(entry.get("actionCode") or "").strip().upper()
+                    if nm and act != "CANCEL":
+                        items.append((cd, nm))
+                elif isinstance(entry, str) and entry.strip():
+                    items.append(("", entry.strip()))
+        else:
+            for key, val in raw_or_list.items():
+                if not isinstance(val, dict):
+                    continue
+                nm = str(val.get("name") or "").strip()
+                cd = str(val.get("code") or key).strip().upper()
+                act = str(val.get("actionCode") or "").strip().upper()
+                if nm and act != "CANCEL":
+                    items.append((cd, nm))
+    elif isinstance(raw_or_list, (list, tuple)):
+        for entry in raw_or_list:
+            if isinstance(entry, dict):
+                nm = str(entry.get("name") or "").strip()
+                cd = str(entry.get("code") or "").strip().upper()
+                act = str(entry.get("actionCode") or "").strip().upper()
+                if nm and act != "CANCEL":
+                    items.append((cd, nm))
+            elif isinstance(entry, str) and entry.strip():
+                items.append(("", entry.strip()))
+    elif isinstance(raw_or_list, str) and raw_or_list.strip():
+        items.append(("", raw_or_list.strip()))
+
+    active: list[dict[str, str]] = []
+    wet_warnings: list[dict[str, str]] = []
+    wind_warnings: list[dict[str, str]] = []
+    non_wet_warnings: list[dict[str, str]] = []
+
+    for cd, nm in items:
+        cat = classify_single_hko_warning(nm, cd)
+        rec = {"code": cd, "name": nm, "category": cat}
+        active.append(rec)
+        if cat == "wet_track":
+            wet_warnings.append(rec)
+        elif cat == "strong_wind":
+            wind_warnings.append(rec)
+        else:
+            non_wet_warnings.append(rec)
+
+    wet_track_risk = len(wet_warnings) > 0
+    strong_wind_advisory = len(wind_warnings) > 0
+
+    return {
+        "active_warnings": active,
+        "wet_warnings": wet_warnings,
+        "wind_warnings": wind_warnings,
+        "non_wet_warnings": non_wet_warnings,
+        "wet_track_risk": wet_track_risk,
+        "strong_wind_advisory": strong_wind_advisory,
+        "strong_wind_note": STRONG_WIND_ADVISORY_TEXT if strong_wind_advisory else "",
+        # Backward-compatible field strictly scoped to genuine wet/storm warnings
+        "has_rain_or_storm_warning": wet_track_risk,
+    }
+
 
 def get_course_spec(venue_code: str, surface: str, track: str) -> dict[str, Any]:
     """Return official HKJC track geometry and bias profile for (venue_code, surface, track)."""
@@ -477,27 +612,8 @@ def parse_hko_fnd(raw: dict[str, Any], target_date: str) -> dict[str, Any]:
 
 
 def parse_hko_warnsum(raw: dict[str, Any]) -> dict[str, Any]:
-    """Parse HKO Weather Warning Summary (warnsum) into active warning tags & severity flags."""
-    if not isinstance(raw, dict):
-        return {"active_warnings": [], "has_rain_or_storm_warning": False}
-    active: list[dict[str, str]] = []
-    severe_codes = {"WRAIN", "WRAINA", "WRAINR", "WRAINB", "WTCSGNL", "WTS", "WMSGNL", "WL"}
-    has_rain_or_storm = False
-    for key, val in raw.items():
-        if not isinstance(val, dict):
-            continue
-        name = str(val.get("name") or "").strip()
-        code = str(val.get("code") or key).strip().upper()
-        action = str(val.get("actionCode") or "").strip().upper()
-        if not name or action == "CANCEL":
-            continue
-        active.append({"code": code, "name": name})
-        if key.upper() in severe_codes or code in severe_codes or any(w in name for w in ("暴雨", "雷暴", "熱帶氣旋", "風球", "季候風")):
-            has_rain_or_storm = True
-    return {
-        "active_warnings": active,
-        "has_rain_or_storm_warning": has_rain_or_storm,
-    }
+    """Parse HKO Weather Warning Summary (warnsum) using the dedicated bilingual classifier."""
+    return classify_hko_warnings(raw)
 
 
 def parse_open_meteo_race_window(
@@ -686,7 +802,7 @@ def fetch_meeting_weather_and_track(
 
     hko_current: dict[str, Any] = {}
     hko_forecast: dict[str, Any] = {}
-    hko_warnings: dict[str, Any] = {"active_warnings": [], "has_rain_or_storm_warning": False}
+    hko_warnings: dict[str, Any] = classify_hko_warnings({})
     open_meteo: dict[str, Any] = {}
     hkjc_readings: dict[str, Any] = {}
     sources_ok: list[str] = []
@@ -795,7 +911,18 @@ def compile_weather_track_summary(
     geo = VENUE_GEO[vc]
     hko_c = hko_current or {}
     hko_f = hko_forecast or {}
-    hko_w = hko_warnings or {"active_warnings": [], "has_rain_or_storm_warning": False}
+    raw_hko_w = hko_warnings or {}
+    if isinstance(raw_hko_w, dict) and raw_hko_w.get("active_warnings"):
+        hko_w = classify_hko_warnings(raw_hko_w)
+    else:
+        hko_w = classify_hko_warnings({})
+        if isinstance(raw_hko_w, dict):
+            explicit_wet = bool(raw_hko_w.get("wet_track_risk") or raw_hko_w.get("has_rain_or_storm_warning"))
+            explicit_wind = bool(raw_hko_w.get("strong_wind_advisory"))
+            hko_w["wet_track_risk"] = explicit_wet
+            hko_w["has_rain_or_storm_warning"] = explicit_wet
+            hko_w["strong_wind_advisory"] = explicit_wind
+            hko_w["strong_wind_note"] = STRONG_WIND_ADVISORY_TEXT if explicit_wind else ""
     om = open_meteo or {}
     hkjc = hkjc_readings or {}
 
@@ -813,7 +940,9 @@ def compile_weather_track_summary(
     if rain_24h_mm is None and hko_c.get("rain_1h_mm") is not None:
         rain_24h_mm = hko_c.get("rain_1h_mm")
 
-    has_warn = bool(hko_w.get("has_rain_or_storm_warning"))
+    wet_track_risk = bool(hko_w.get("wet_track_risk"))
+    strong_wind_advisory = bool(hko_w.get("strong_wind_advisory"))
+    strong_wind_note = str(hko_w.get("strong_wind_note") or (STRONG_WIND_ADVISORY_TEXT if strong_wind_advisory else ""))
     turf_state = classify_going_condition(
         turf_going_raw,
         surface="草地",
@@ -821,7 +950,7 @@ def compile_weather_track_summary(
         rain_prob_pct=rain_prob,
         rain_mm_window=rain_window_mm,
         rain_mm_24h=rain_24h_mm,
-        has_rain_warning=has_warn,
+        has_rain_warning=wet_track_risk,
     )
     awt_state = (
         classify_going_condition(
@@ -831,7 +960,7 @@ def compile_weather_track_summary(
             rain_prob_pct=rain_prob,
             rain_mm_window=rain_window_mm,
             rain_mm_24h=rain_24h_mm,
-            has_rain_warning=has_warn,
+            has_rain_warning=wet_track_risk,
         )
         if has_awt_races
         else None
@@ -868,7 +997,13 @@ def compile_weather_track_summary(
             "wind_impact_level": int(om.get("wind_impact_level") or 0),
             "wind_note": om.get("wind_note") or "",
             "active_warnings": hko_w.get("active_warnings") or [],
-            "has_rain_or_storm_warning": has_warn,
+            "wet_warnings": hko_w.get("wet_warnings") or [],
+            "wind_warnings": hko_w.get("wind_warnings") or [],
+            "non_wet_warnings": hko_w.get("non_wet_warnings") or [],
+            "wet_track_risk": wet_track_risk,
+            "strong_wind_advisory": strong_wind_advisory,
+            "strong_wind_note": strong_wind_note,
+            "has_rain_or_storm_warning": wet_track_risk,
         },
         "track": {
             "dominant_track": dominant_track,
@@ -884,6 +1019,7 @@ def compile_weather_track_summary(
             "clegg_hammer": hkjc.get("clegg_hammer"),
             "watering_mm": hkjc.get("hkjc_watering_mm"),
             "rain_alert": turf_state["weather_rain_alert"],
+            "wind_advisory": strong_wind_note,
         },
     }
 

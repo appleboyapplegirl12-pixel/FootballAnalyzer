@@ -22,6 +22,12 @@ from hkjc_racing_odds import (
     save_live_odds_cache,
 )
 from models import analyze_full_meeting
+from post_race_review import (
+    attach_review_insights_to_meeting,
+    build_and_save_post_race_review,
+    save_prediction_snapshot,
+)
+from race_day_archive import sync_race_day_archive
 from weather_track import (
     compile_weather_track_summary,
     fetch_meeting_weather_and_track,
@@ -91,10 +97,28 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
     else:
         cached_odds = load_live_odds_cache()
         if cached_odds and cached_odds.get("date") == m_date:
+            rc_scr_hash = analyzed.get("scratched_hash")
+            odds_scr_hash = cached_odds.get("scratched_hash")
+            if rc_scr_hash and odds_scr_hash and rc_scr_hash != odds_scr_hash:
+                print(
+                    f"偵測到退出馬指紋變更（排位 {rc_scr_hash} vs 緩存賠率 {odds_scr_hash}），"
+                    "合併最新退出馬並重新歸一化機率與推薦..."
+                )
             live_odds_payload = cached_odds
 
     analyzed = enrich_meeting_with_live_odds(analyzed, live_odds_payload)
     analyzed["backtest"] = run_walkforward_backtest(results)
+
+    # Save immutable-safe pre-race snapshot, per-date race archive & reconcile post_race_review.json
+    archive_res = sync_race_day_archive(
+        analyzed,
+        odds_payload=live_odds_payload,
+        recent_results=results,
+    )
+    snap_save_res = archive_res.get("pre_race_result") or save_prediction_snapshot(analyzed, recent_results=results)
+    post_race_review = build_and_save_post_race_review(recent_results=results)
+    analyzed["post_race_review"] = post_race_review
+    attach_review_insights_to_meeting(analyzed, post_race_review)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     static_out = output_dir / "static"
@@ -115,15 +139,26 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
         json.dumps(analyzed, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
+    review_out_path = data_out / "post_race_review.json"
+    review_out_path.write_text(
+        json.dumps(post_race_review, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
     size_kb = snap_path.stat().st_size / 1024.0
     bt_ok = analyzed.get("backtest", {}).get("ok")
     bt_races = analyzed.get("backtest", {}).get("summary", {}).get("races_evaluated", 0) if bt_ok else 0
     open_r = analyzed.get("live_odds_summary", {}).get("open_races", 0)
+    scr_summ = analyzed.get("scratched_summary") or {}
+    pr_cum = post_race_review.get("cumulative") or {}
     print(
         f"香港賽馬靜態網頁生成完成：{output_dir}\n"
         f"  - racing_snapshot.json 大小：{size_kb:.1f} KB\n"
         f"  - 賽馬日：{analyzed.get('meeting', {}).get('date', '-')} "
         f"{analyzed.get('meeting', {}).get('venue', '')}（共 {len(analyzed.get('races', []))} 場，實盤開售 {open_r} 場）\n"
+        f"  - 退出馬同步：{scr_summ.get('total_scratched', 0)} 匹（scratched_hash={analyzed.get('scratched_hash', '-')}）\n"
+        f"  - 賽前預測快照：{snap_save_res.get('reason', '-')}\n"
+        f"  - 賽後檢討結算：累計 {pr_cum.get('meetings_settled', 0)} 個賽日 / {pr_cum.get('races_settled', 0)} 場"
+        f"（待結算 {pr_cum.get('pending_meetings_count', 0)} 個）\n"
         f"  - Walk-Forward 回測：{bt_races} 場歷史驗證已嵌入"
     )
     return analyzed

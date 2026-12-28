@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -55,6 +56,147 @@ GOING_KEYWORDS = (
     "封地",
     "濕地",
 )
+
+SCRATCHED_MARKER_RE = re.compile(
+    r"(退出競賽|已退出|退出|退賽|停售|取消|SCRATCHED|WITHDRAWN|NON[- ]?RUNNER|SUSPENDED|\bSCR\b|\bWD\b|\bNR\b|\bSUSP\b)",
+    re.IGNORECASE,
+)
+
+
+def is_scratched_marker(val: Any) -> bool:
+    """Return True if a text value explicitly signals a scratched/withdrawn/suspended runner."""
+    if val is None:
+        return False
+    s = str(val).strip()
+    if not s:
+        return False
+    return bool(SCRATCHED_MARKER_RE.search(s))
+
+
+def is_runner_scratched(runner: dict[str, Any]) -> bool:
+    """Unified scratching detector across racecard rows, GraphQL pools, and analyzed runners."""
+    if not isinstance(runner, dict):
+        return False
+    if runner.get("scratched") is True or runner.get("is_scratched") is True:
+        return True
+    for key in ("status", "runner_status", "sell_status", "horse_name", "draw_raw", "jockey", "jockey_raw"):
+        if is_scratched_marker(runner.get(key)):
+            return True
+    for key in ("oddsValue", "live_win_odds_raw"):
+        if is_scratched_marker(runner.get(key)):
+            return True
+    raw_odd = runner.get("live_win_odds")
+    if isinstance(raw_odd, str) and is_scratched_marker(raw_odd):
+        return True
+    return False
+
+
+def filter_scratched_runners(
+    runners: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Partition runners into (active_runners, scratched_runners) while ensuring every runner
+    carries an explicit boolean `scratched` flag.
+    """
+    active: list[dict[str, Any]] = []
+    scratched: list[dict[str, Any]] = []
+    for r in runners or []:
+        if not isinstance(r, dict):
+            continue
+        is_scr = is_runner_scratched(r)
+        item = dict(r)
+        item["scratched"] = is_scr
+        if is_scr:
+            item["status"] = "SCRATCHED"
+            scratched.append(item)
+        else:
+            if not item.get("status") or is_scratched_marker(item.get("status")):
+                item["status"] = "ACTIVE"
+            active.append(item)
+    return active, scratched
+
+
+# CamelCase alias matching spec naming (`filterScratchedRunners`)
+filterScratchedRunners = filter_scratched_runners
+
+
+def compute_scratched_hash(source: Any) -> str:
+    """
+    Compute deterministic 12-char SHA-256 fingerprint over all scratched runners.
+
+    Accepts:
+    - Full meeting dict (`{"races": [...]}`)
+    - Single race dict (`{"race_no": 1, "runners": [...]}`)
+    - List of race dicts (`[{"race_no": 1, ...}]`)
+    - Mapping of `{race_no: [horse_nos]}` or `{race_no: {"scratched_nos": [...]}}`
+    """
+    by_race: dict[int, set[int]] = {}
+
+    def _add(rno_raw: Any, hnos: Any) -> None:
+        try:
+            rno = int(rno_raw)
+        except Exception:
+            return
+        if rno <= 0:
+            return
+        for h in hnos or []:
+            try:
+                hno = int(h)
+            except Exception:
+                continue
+            if hno > 0:
+                by_race.setdefault(rno, set()).add(hno)
+
+    def _ingest_race(r: dict[str, Any]) -> None:
+        rno = r.get("race_no")
+        if rno is None:
+            return
+        _add(rno, r.get("scratched_nos") or [])
+        for runner in r.get("runners") or []:
+            if is_runner_scratched(runner) and runner.get("horse_no") is not None:
+                _add(rno, [runner["horse_no"]])
+
+    if isinstance(source, dict):
+        if isinstance(source.get("races"), list):
+            for r in source["races"]:
+                if isinstance(r, dict):
+                    _ingest_race(r)
+        elif source.get("race_no") is not None and (
+            "runners" in source or "scratched_nos" in source
+        ):
+            _ingest_race(source)
+        elif isinstance(source.get("by_race"), dict):
+            for rno_k, val in source["by_race"].items():
+                if isinstance(val, dict):
+                    _add(rno_k, val.get("scratched_nos") or [])
+                elif isinstance(val, (list, tuple, set)):
+                    _add(rno_k, val)
+        else:
+            for rno_k, val in source.items():
+                if isinstance(val, dict):
+                    _add(rno_k, val.get("scratched_nos") or [])
+                elif isinstance(val, (list, tuple, set)):
+                    _add(rno_k, val)
+    elif isinstance(source, list):
+        for r in source:
+            if isinstance(r, dict):
+                _ingest_race(r)
+
+    parts = [
+        f"R{rno}:{','.join(str(h) for h in sorted(hset))}"
+        for rno, hset in sorted(by_race.items())
+        if hset
+    ]
+    canonical = ";".join(parts) if parts else "NONE"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
+def build_cache_key(meeting_date: str, venue_code: str, scratched_hash: str) -> str:
+    """Build deterministic cache/snapshot key incorporating meeting date, venue, and scratched_hash."""
+    dt = str(meeting_date or "unknown").strip()
+    vc = re.sub(r"[^A-Za-z0-9]", "", str(venue_code or "HK")).upper() or "HK"
+    sh = str(scratched_hash or compute_scratched_hash({})).strip()
+    return f"{dt}_{vc}_{sh}"
 
 
 def _require_scraping_deps() -> None:
@@ -296,21 +438,47 @@ def _parse_racecard_runners(soup: Any) -> list[dict[str, Any]]:
 
     runners: list[dict[str, Any]] = []
     for tr in rows[1:]:
-        cells = [_clean(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
+        td_els = tr.find_all(["td", "th"])
+        cells = [_clean(td.get_text(" ", strip=True)) for td in td_els]
         if len(cells) < 8:
             continue
         horse_no = _to_int(_get(cells, ("馬匹編號", "馬號")))
-        horse_name = _get(cells, ("馬名",))
-        if not horse_no or not horse_name:
+        horse_name_raw = _get(cells, ("馬名",))
+        if not horse_no or not horse_name_raw:
             continue
 
-        # Skip scratched runners if marked
+        # Detect scratched runners via text markers, strikethrough tags/CSS, or missing draw
         draw_raw = _get(cells, ("檔位",))
         draw = _to_int(draw_raw)
-        if not draw or "退出" in horse_name or "退出" in draw_raw:
-            continue
-
         jockey_raw = _get(cells, ("騎師",))
+        row_classes = " ".join(tr.get("class") or [])
+        row_style = str(tr.get("style") or "")
+        row_text = " ".join(cells)
+        has_strike = bool(
+            tr.find(["s", "del", "strike"])
+            or "line-through" in row_style.lower()
+            or any("line-through" in str(td.get("style") or "").lower() for td in td_els)
+            or re.search(r"scratch|withdrawn", row_classes, re.IGNORECASE)
+        )
+        scratched_reason = ""
+        if is_scratched_marker(horse_name_raw) or is_scratched_marker(draw_raw) or is_scratched_marker(jockey_raw):
+            scratched_reason = "排位表標示退出"
+        elif is_scratched_marker(row_text) or has_strike:
+            scratched_reason = "排位表標示退出／劃線"
+        elif not draw:
+            scratched_reason = "無檔位（退出／未獲配檔）"
+
+        is_scratched = bool(scratched_reason)
+        horse_name = (
+            re.sub(
+                r"(?:\s*[\(（]\s*(?:已?退出競賽|已?退出|SCR|SCRATCHED)\s*[\)）]|\s+(?:已?退出競賽|已?退出|SCR|SCRATCHED)$)",
+                "",
+                horse_name_raw,
+                flags=re.IGNORECASE,
+            ).strip()
+            or horse_name_raw
+        )
+
         jockey, claim = _parse_jockey(jockey_raw)
         trainer = _get(cells, ("練馬師",))
         last6_raw = _get(cells, ("6次近績",))
@@ -325,6 +493,10 @@ def _parse_racecard_runners(soup: Any) -> list[dict[str, Any]]:
                 "horse_name": horse_name,
                 "brand_no": _get(cells, ("烙號",)),
                 "draw": draw,
+                "draw_raw": draw_raw,
+                "scratched": is_scratched,
+                "status": "SCRATCHED" if is_scratched else "ACTIVE",
+                "scratched_reason": scratched_reason,
                 "weight": handicap_weight,
                 "effective_weight": effective_weight,
                 "jockey": jockey,
@@ -430,16 +602,31 @@ def fetch_upcoming_meeting(session: Any = None) -> dict[str, Any]:
                     races.append(res)
 
     races.sort(key=lambda x: x["race_no"])
+    for r in races:
+        r_scr = sorted(int(h["horse_no"]) for h in r.get("runners", []) if is_runner_scratched(h))
+        r["scratched_nos"] = r_scr
+        r["scratched_hash"] = compute_scratched_hash({r["race_no"]: r_scr})
     ref_race = next((r for r in races if r.get("date")), races[0] if races else None)
+    m_date = ref_race["date"] if ref_race else racedate_param.replace("/", "-")
+    m_venue_code = ref_race["venue_code"] if ref_race else racecourse_param
+    meeting_scr_hash = compute_scratched_hash(races)
     meeting_info = {
-        "date": ref_race["date"] if ref_race else racedate_param.replace("/", "-"),
+        "date": m_date,
         "weekday": ref_race["weekday"] if ref_race else "",
         "venue": ref_race["venue"] if ref_race else ("跑馬地" if racecourse_param == "HV" else "沙田"),
-        "venue_code": ref_race["venue_code"] if ref_race else racecourse_param,
+        "venue_code": m_venue_code,
         "total_races": len(races),
+        "scratched_hash": meeting_scr_hash,
+        "cache_key": build_cache_key(m_date, m_venue_code, meeting_scr_hash),
         "updated_at": datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT"),
     }
-    return {"ok": True, "meeting": meeting_info, "races": races}
+    return {
+        "ok": True,
+        "meeting": meeting_info,
+        "scratched_hash": meeting_scr_hash,
+        "cache_key": meeting_info["cache_key"],
+        "races": races,
+    }
 
 
 def parse_running_style_and_kick(pos_str: str, field_size: int) -> tuple[str, float]:
