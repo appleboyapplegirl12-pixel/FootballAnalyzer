@@ -40,7 +40,8 @@ from team_names_zh import TEAM_ZH, to_zh
 
 HKT = timezone(timedelta(hours=8))
 
-HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or "https://info.cld.hkjc.com/graphql/base/"
+HKJC_DIRECT_GRAPHQL_URL = "https://info.cld.hkjc.com/graphql/base/"
+HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or HKJC_DIRECT_GRAPHQL_URL
 HKJC_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",
@@ -53,6 +54,20 @@ HKJC_HEADERS = {
         "Chrome/128.0.0.0 Safari/537.36"
     ),
 }
+
+
+def _build_request_headers(endpoint: str) -> dict[str, str]:
+    """Omit HKJC Origin/Referer when calling Cloudflare Worker proxy to avoid 403 Origin Not Allowed."""
+    headers = dict(HKJC_HEADERS)
+    ep = str(endpoint or "").strip().lower()
+    if "info.cld.hkjc.com" in ep or "bet.hkjc.com" in ep:
+        return headers
+    headers.pop("Origin", None)
+    headers.pop("Referer", None)
+    proxy_token = os.environ.get("HKJC_PROXY_TOKEN", "").strip()
+    if proxy_token:
+        headers["X-Proxy-Token"] = proxy_token
+    return headers
 
 # Exact paired pool batches whitelisted by bet.hkjc.com frontend (`qi()` in main bundle) + Half-Time FHA/FHL
 DEFAULT_POOL_BATCHES: tuple[tuple[str, ...], ...] = (
@@ -502,18 +517,19 @@ class HKJCFootballClient:
         if self._transport is not None:
             return self._transport(payload)
 
+        req_headers = _build_request_headers(self.endpoint)
         if self._session is not None:
             resp = self._session.post(
                 self.endpoint,
                 json=payload,
-                headers=HKJC_HEADERS,
+                headers=req_headers,
                 timeout=self.timeout_sec,
             )
             resp.raise_for_status()
             return resp.json()
 
         data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(self.endpoint, data=data, headers=HKJC_HEADERS, method="POST")
+        req = urllib.request.Request(self.endpoint, data=data, headers=req_headers, method="POST")
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
             raw = resp.read()
             if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":

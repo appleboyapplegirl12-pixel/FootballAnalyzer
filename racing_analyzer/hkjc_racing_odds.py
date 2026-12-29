@@ -47,12 +47,12 @@ from models import (
 
 HKT = timezone(timedelta(hours=8))
 
-HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or "https://info.cld.hkjc.com/graphql/base/"
+HKJC_DIRECT_GRAPHQL_URL = "https://info.cld.hkjc.com/graphql/base/"
+HKJC_GRAPHQL_URL = os.environ.get("HKJC_PROXY_URL", "").strip() or HKJC_DIRECT_GRAPHQL_URL
 HKJC_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",
     "Accept-Encoding": "gzip",
-    "X-Normalize-Scratchings": "1",
     "Origin": "https://bet.hkjc.com",
     "Referer": "https://bet.hkjc.com/",
     "User-Agent": (
@@ -61,6 +61,31 @@ HKJC_HEADERS = {
         "Chrome/128.0.0.0 Safari/537.36"
     ),
 }
+
+
+def _is_direct_hkjc_endpoint(endpoint: str) -> bool:
+    ep = str(endpoint or "").strip().lower()
+    return "info.cld.hkjc.com" in ep or "bet.hkjc.com" in ep
+
+
+def _build_request_headers(endpoint: str) -> dict[str, str]:
+    """
+    Build request headers tailored to endpoint:
+    - Direct HKJC GraphQL requires `Origin`/`Referer: https://bet.hkjc.com`.
+    - Cloudflare Worker proxy (`HKJC_PROXY_URL`) injects HKJC headers upstream and blocks
+      non-allowlisted browser `Origin` headers (403 Origin Not Allowed), so server-side calls
+      must omit `Origin`/`Referer` and include `X-Normalize-Scratchings: 1` (+ optional token).
+    """
+    headers = dict(HKJC_HEADERS)
+    if _is_direct_hkjc_endpoint(endpoint):
+        return headers
+    headers.pop("Origin", None)
+    headers.pop("Referer", None)
+    headers["X-Normalize-Scratchings"] = "1"
+    proxy_token = os.environ.get("HKJC_PROXY_TOKEN", "").strip()
+    if proxy_token:
+        headers["X-Proxy-Token"] = proxy_token
+    return headers
 
 # Exact live-verified HKJC racing Win/Place GraphQL query (`sp4e_racing_pmPool`)
 RACING_PM_POOL_QUERY = (
@@ -267,14 +292,18 @@ class HKJCRacingOddsClient:
 
     def __init__(
         self,
-        endpoint: str = HKJC_GRAPHQL_URL,
+        endpoint: str | None = None,
         query: str = RACING_PM_POOL_QUERY,
         max_retries: int = 3,
         request_delay_sec: float = 0.35,
         timeout_sec: float = 14.0,
         transport: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
-        self.endpoint = endpoint
+        self.endpoint = (
+            str(endpoint).strip()
+            if endpoint is not None and str(endpoint).strip()
+            else (os.environ.get("HKJC_PROXY_URL", "").strip() or HKJC_DIRECT_GRAPHQL_URL)
+        )
         self.query = query
         self.max_retries = max(1, int(max_retries))
         self.request_delay_sec = max(0.0, float(request_delay_sec))
@@ -285,17 +314,18 @@ class HKJCRacingOddsClient:
     def _post_json(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self._transport is not None:
             return self._transport(payload)
+        req_headers = _build_request_headers(self.endpoint)
         if self._session is not None:
             resp = self._session.post(
                 self.endpoint,
                 json=payload,
-                headers=HKJC_HEADERS,
+                headers=req_headers,
                 timeout=self.timeout_sec,
             )
             resp.raise_for_status()
             return resp.json()
         data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(self.endpoint, data=data, headers=HKJC_HEADERS, method="POST")
+        req = urllib.request.Request(self.endpoint, data=data, headers=req_headers, method="POST")
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
             raw = resp.read()
             if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
