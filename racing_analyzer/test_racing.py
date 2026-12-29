@@ -98,6 +98,116 @@ class TestDataFetcherParsers(unittest.TestCase):
         self.assertEqual(_detect_current_race_no(_FakeSoup("第 1 場 - 蒼鷺讓賽 2026年12月16日")), 1)
 
 
+def _build_synthetic_racecard_fixture() -> dict[str, object]:
+    """Deterministic self-contained racecard fixture for clean-checkout unit tests (no local cache needed)."""
+    jockeys = ["潘頓", "布文", "田泰安", "何澤堯", "艾兆禮", "班德禮", "希威森", "巴度", "董明朗", "梁家俊"]
+    trainers = ["蔡約翰", "呂健威", "羅富全", "告東尼", "伍鵬志", "沈集成", "姚本輝", "大衛希斯", "方嘉柏", "廖康銘"]
+    races: list[dict[str, object]] = []
+    for rno, (dist, post_time) in enumerate([(1200, "18:40"), (1400, "19:10"), (1650, "19:45")], start=1):
+        runners = []
+        for idx in range(1, 11):
+            is_top = idx == 1
+            runners.append(
+                {
+                    "horse_no": idx,
+                    "horse_name": f"測試賽駒{rno}_{idx}",
+                    "brand_no": f"T{rno}{idx:02d}",
+                    "draw": idx,
+                    "weight": 124 + (idx % 6) * 2,
+                    "jockey": jockeys[(idx - 1) % len(jockeys)],
+                    "jockey_allowance": 0,
+                    "trainer": trainers[(idx - 1) % len(trainers)],
+                    "rating": 66 - idx * 2,
+                    "rating_change": 2 if is_top else -1,
+                    "prev_class_num": 3 if is_top else 4,
+                    "last6": ["1", "2", "1", "3"] if is_top else [str(min(12, idx + 1)), str(min(12, idx + 2)), "6", "7"],
+                    "days_since_last": 21 + idx * 3,
+                    "gear": "B" if is_top else "",
+                }
+            )
+        races.append(
+            {
+                "race_no": rno,
+                "race_name": f"測試讓賽第{rno}場",
+                "race_class": "第四班",
+                "class_num": 4,
+                "class_str": "第四班",
+                "rating_band": "60-40",
+                "distance": dist,
+                "surface": "草地",
+                "track": "A",
+                "going": "好地",
+                "post_time": post_time,
+                "runners": runners,
+            }
+        )
+    return {
+        "meeting": {
+            "date": "2026-12-30",
+            "weekday": "星期三",
+            "venue": "跑馬地",
+            "venue_code": "HV",
+            "total_races": len(races),
+            "updated_at": "2026-12-28 10:00 HKT",
+        },
+        "races": races,
+    }
+
+
+def _build_synthetic_recent_results_fixture() -> list[dict[str, object]]:
+    """Deterministic multi-meeting historical results fixture for walk-forward backtest on clean checkouts."""
+    jockeys = ["潘頓", "布文", "田泰安", "何澤堯", "艾兆禮", "班德禮", "希威森", "巴度", "董明朗", "梁家俊"]
+    trainers = ["蔡約翰", "呂健威", "羅富全", "告東尼", "伍鵬志", "沈集成", "姚本輝", "大衛希斯", "方嘉柏", "廖康銘"]
+    dates = ["2026-12-01", "2026-12-05", "2026-12-09", "2026-12-13", "2026-12-17", "2026-12-21"]
+    rows: list[dict[str, object]] = []
+    for d_idx, d_str in enumerate(dates):
+        for rno in range(1, 5):
+            # Consistent strong signal: jockey/trainer/horse rank correlates with finish order,
+            # while market odds are slightly noisier so blended beats pure market cleanly.
+            order = list(range(1, 11))
+            if (d_idx + rno) % 3 == 1:
+                order[0], order[1] = order[1], order[0]
+            for place_idx, h_idx in enumerate(order, start=1):
+                win_odds = round(2.6 + (h_idx - 1) * 2.4 + ((d_idx + h_idx) % 3) * 0.7, 1)
+                rows.append(
+                    {
+                        "date": d_str,
+                        "venue": "沙田" if d_idx % 2 == 0 else "跑馬地",
+                        "venue_code": "ST" if d_idx % 2 == 0 else "HV",
+                        "race_no": rno,
+                        "class_num": 4,
+                        "distance": 1200 if rno % 2 == 1 else 1400,
+                        "surface": "草地",
+                        "going": "好地",
+                        "field_size": 10,
+                        "place": place_idx,
+                        "horse_name": f"測試賽駒{(rno % 3) + 1}_{h_idx}",
+                        "brand_no": f"T{(rno % 3) + 1}{h_idx:02d}",
+                        "jockey": jockeys[(h_idx - 1) % len(jockeys)],
+                        "trainer": trainers[(h_idx - 1) % len(trainers)],
+                        "actual_weight": 124 + (h_idx % 5) * 2,
+                        "draw": h_idx,
+                        "win_odds": win_odds,
+                        "finish_time_sec": round(69.2 + place_idx * 0.25, 2),
+                    }
+                )
+    return rows
+
+
+def _load_or_build_fixture_racecard() -> dict[str, object]:
+    rc = load_racecard()
+    if isinstance(rc, dict) and rc.get("races"):
+        return rc
+    return _build_synthetic_racecard_fixture()
+
+
+def _load_or_build_fixture_recent_results() -> list[dict[str, object]]:
+    rr = load_recent_results()
+    if isinstance(rr, list) and len(rr) >= 120:
+        return rr
+    return _build_synthetic_recent_results_fixture()
+
+
 class TestRacingModelV2(unittest.TestCase):
     def test_draw_bias_tracks(self) -> None:
         # Sha Tin 1000m straight favors wide draw
@@ -186,8 +296,8 @@ class TestRacingModelV2(unittest.TestCase):
         self.assertIn("降班着數", tag_texts)
 
     def test_full_meeting_and_walkforward_backtest(self) -> None:
-        rc = load_racecard()
-        rr = load_recent_results()
+        rc = _load_or_build_fixture_racecard()
+        rr = _load_or_build_fixture_recent_results()
         analyzed = analyze_full_meeting(rc, rr)
         self.assertTrue(analyzed["ok"])
         self.assertEqual(len(analyzed["races"]), len(rc["races"]))
@@ -258,8 +368,8 @@ class TestRacingModelV2(unittest.TestCase):
         self.assertEqual(parsed["odds_drops"][2], 24.0)
 
         # End-to-end mock client + meeting enrichment
-        rc = load_racecard()
-        rr = load_recent_results()
+        rc = _load_or_build_fixture_racecard()
+        rr = _load_or_build_fixture_recent_results()
         analyzed = analyze_full_meeting(rc, rr)
         mock_odds = build_dry_run_mock_odds(rc)
         enriched = enrich_meeting_with_live_odds(analyzed, mock_odds)
@@ -536,8 +646,8 @@ class TestRacingModelV2(unittest.TestCase):
         from datetime import datetime, timedelta
         from post_race_review import HKT, load_all_prediction_snapshots, save_prediction_snapshot
 
-        rc = load_racecard()
-        rr = load_recent_results()
+        rc = _load_or_build_fixture_racecard()
+        rr = _load_or_build_fixture_recent_results()
         analyzed_no_odds = analyze_full_meeting(rc, rr)
         mock_odds = build_dry_run_mock_odds(rc)
         analyzed_with_odds = enrich_meeting_with_live_odds(analyze_full_meeting(rc, rr), mock_odds)
@@ -645,8 +755,8 @@ class TestRacingModelV2(unittest.TestCase):
         )
         from telegram_notifier import build_post_race_review_messages
 
-        rc = load_racecard()
-        rr = load_recent_results()
+        rc = _load_or_build_fixture_racecard()
+        rr = _load_or_build_fixture_recent_results()
         mock_odds = build_dry_run_mock_odds(rc)
         analyzed = enrich_meeting_with_live_odds(analyze_full_meeting(rc, rr), mock_odds)
         m_date = analyzed["meeting"]["date"]
@@ -1913,6 +2023,216 @@ class TestRacingModelV2(unittest.TestCase):
             if wf_path.exists():
                 wf_txt = wf_path.read_text(encoding="utf-8")
                 self.assertNotIn("${{ github.event.repository.name }}/racing/", wf_txt)
+
+    def test_worker_and_python_client_headers_no_origin_403(self) -> None:
+        import json
+        import shutil
+        import subprocess
+        from hkjc_racing_odds import _build_request_headers as racing_headers
+
+        fb_dir = str(BASE_DIR.parent / "football_analyzer")
+        if fb_dir not in sys.path:
+            sys.path.insert(0, fb_dir)
+        from hkjc_odds_fetcher import _build_request_headers as football_headers
+
+        proxy_url = "https://hkjc-odds-proxy.example.workers.dev"
+        direct_url = "https://info.cld.hkjc.com/graphql/base/"
+
+        # Direct HKJC keeps Origin/Referer and omits proxy-only X-Normalize-Scratchings
+        r_direct = racing_headers(direct_url)
+        self.assertEqual(r_direct.get("Origin"), "https://bet.hkjc.com")
+        self.assertNotIn("X-Normalize-Scratchings", r_direct)
+
+        # Proxy calls omit Origin/Referer so Cloudflare Worker never rejects Python with 403
+        r_proxy = racing_headers(proxy_url)
+        self.assertNotIn("Origin", r_proxy)
+        self.assertNotIn("Referer", r_proxy)
+        self.assertEqual(r_proxy.get("X-Normalize-Scratchings"), "1")
+
+        f_proxy = football_headers(proxy_url)
+        self.assertNotIn("Origin", f_proxy)
+        self.assertNotIn("Referer", f_proxy)
+
+        # Execute cloudflare_worker/hkjc_proxy_worker.js directly under Node if installed
+        node_bin = shutil.which("node")
+        worker_file = BASE_DIR.parent / "cloudflare_worker" / "hkjc_proxy_worker.js"
+        if node_bin and worker_file.exists():
+            from data_fetcher import compute_scratched_hash
+
+            js_script = f"""
+import worker from {json.dumps(worker_file.as_uri())};
+globalThis.fetch = async () => new Response(JSON.stringify({{
+  data: {{ raceMeetings: [{{ pmPools: [{{ oddsType: "WIN", sellStatus: "SELLING", oddsNodes: [
+    {{ combString: "01", oddsValue: "2.5" }},
+    {{ combString: "02", oddsValue: "4.0" }},
+    {{ combString: "03", oddsValue: "SCR" }}
+  ]}}] }}] }}
+}}), {{ status: 200, headers: {{ "Content-Type": "application/json" }} }});
+
+const health = await worker.fetch(new Request("https://proxy.test/", {{ method: "GET" }}), {{}});
+const badOrigin = await worker.fetch(new Request("https://proxy.test/", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json", "Origin": "https://bet.hkjc.com" }},
+  body: JSON.stringify({{ query: "query {{ raceMeetings(date:\\"2026-12-29\\", venueCode:\\"HV\\") {{ pmPools {{ id }} }} }}" }})
+}}), {{}});
+const pythonNoOrigin = await worker.fetch(new Request("https://proxy.test/", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json", "X-Normalize-Scratchings": "1" }},
+  body: JSON.stringify({{
+    variables: {{ date: "2026-12-29", venueCode: "HV", raceNo: 1 }},
+    query: "query {{ raceMeetings(date:\\"2026-12-29\\", venueCode:\\"HV\\") {{ pmPools {{ id }} }} }}"
+  }})
+}}), {{}});
+const pyBody = await pythonNoOrigin.json();
+console.log(JSON.stringify({{
+  healthStatus: health.status,
+  badOriginStatus: badOrigin.status,
+  pythonStatus: pythonNoOrigin.status,
+  headerHash: pythonNoOrigin.headers.get("X-Scratched-Hash"),
+  headerNos: pythonNoOrigin.headers.get("X-Scratched-Nos"),
+  proxyScratchings: pyBody._proxy_scratchings
+}}));
+"""
+            proc = subprocess.run(
+                [node_bin, "--input-type=module", "-e", js_script],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(proc.stdout.strip())
+            self.assertEqual(out["healthStatus"], 200)
+            self.assertEqual(out["badOriginStatus"], 403)
+            self.assertEqual(out["pythonStatus"], 200)
+            self.assertEqual(out["headerNos"], "3")
+            expected_hash = compute_scratched_hash({1: [3]})
+            self.assertEqual(out["headerHash"], expected_hash)
+            self.assertEqual(out["proxyScratchings"]["scratched_hash"], expected_hash)
+
+    def test_late_scratched_exclusion_notified_dedup_and_timestamp_priority(self) -> None:
+        import tempfile
+        from post_race_review import (
+            _snapshot_priority_key,
+            evaluate_post_race_review,
+            is_review_already_notified,
+            load_last_review_notified_date,
+            mark_review_notified_date,
+        )
+
+        # 1. Timestamp priority must compare chronologically across ISO-8601 and HKT strings
+        older_iso = {"locked": False, "live_odds_open_races": 0, "races": [1], "snapshot_timestamp": "2026-12-27T18:45:05+08:00"}
+        newer_hkt = {"locked": False, "live_odds_open_races": 0, "races": [1], "updated_at": "2026-12-27 18:50 HKT"}
+        self.assertGreater(_snapshot_priority_key(newer_hkt), _snapshot_priority_key(older_iso))
+
+        # 2. Multi-date notified deduplication + partial settlement upgrade
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = Path(tmpdir) / "last_review_notified.json"
+            mark_review_notified_date("2026-12-26", path=p, races_settled=11, races_total=11)
+            self.assertTrue(is_review_already_notified("2026-12-26", races_settled=11, races_total=11, path=p))
+            # Backfilling an older date must NOT overwrite last_notified_date or lose 2026-12-26
+            mark_review_notified_date("2026-12-20", path=p, races_settled=10, races_total=10)
+            self.assertEqual(load_last_review_notified_date(path=p), "2026-12-26")
+            self.assertTrue(is_review_already_notified("2026-12-26", races_settled=11, races_total=11, path=p))
+            self.assertTrue(is_review_already_notified("2026-12-20", races_settled=10, races_total=10, path=p))
+            # Partial notification (8/11) must NOT block subsequent full settlement (11/11)
+            mark_review_notified_date("2026-12-29", path=p, races_settled=8, races_total=11)
+            self.assertTrue(is_review_already_notified("2026-12-29", races_settled=8, races_total=11, path=p))
+            self.assertFalse(is_review_already_notified("2026-12-29", races_settled=11, races_total=11, path=p))
+
+        # 3. Late-scratched horse (absent from results, present in archived scratched_runners) excluded from review
+        snap = {
+            "meeting": {"date": "2026-12-26", "venue": "沙田", "venue_code": "ST", "total_races": 1},
+            "races": [
+                {
+                    "race_no": 1,
+                    "distance": 1200,
+                    "tier": "A",
+                    "banker": {"horse_no": 1, "horse_name": "頭馬", "brand_no": "B001", "win_prob": 0.4, "live_win_odds": 2.5},
+                    "legs": [
+                        {"horse_no": 3, "horse_name": "晚退馬", "brand_no": "B003"},
+                        {"horse_no": 2, "horse_name": "亞軍", "brand_no": "B002"},
+                    ],
+                    "top3": [
+                        {"horse_no": 1, "horse_name": "頭馬", "brand_no": "B001"},
+                        {"horse_no": 3, "horse_name": "晚退馬", "brand_no": "B003"},
+                        {"horse_no": 2, "horse_name": "亞軍", "brand_no": "B002"},
+                    ],
+                    "dark_horse": {"horse_no": 3, "horse_name": "晚退馬", "brand_no": "B003"},
+                    "runners": [
+                        {"horse_no": 1, "horse_name": "頭馬", "brand_no": "B001", "win_prob": 0.4, "live_win_odds": 2.5},
+                        {"horse_no": 2, "horse_name": "亞軍", "brand_no": "B002", "win_prob": 0.25, "live_win_odds": 4.0},
+                        {"horse_no": 3, "horse_name": "晚退馬", "brand_no": "B003", "win_prob": 0.15, "live_win_odds": 6.0},
+                        {"horse_no": 4, "horse_name": "季軍", "brand_no": "B004", "win_prob": 0.10, "live_win_odds": 9.0},
+                        {"horse_no": 5, "horse_name": "殿軍", "brand_no": "B005", "win_prob": 0.10, "live_win_odds": 12.0},
+                    ],
+                }
+            ],
+        }
+        results = [
+            {"date": "2026-12-26", "race_no": 1, "place": 1, "horse_name": "頭馬", "brand_no": "B001", "win_odds": 2.4, "field_size": 4},
+            {"date": "2026-12-26", "race_no": 1, "place": 2, "horse_name": "亞軍", "brand_no": "B002", "win_odds": 4.2, "field_size": 4},
+            {"date": "2026-12-26", "race_no": 1, "place": 3, "horse_name": "季軍", "brand_no": "B004", "win_odds": 8.5, "field_size": 4},
+            {"date": "2026-12-26", "race_no": 1, "place": 4, "horse_name": "殿軍", "brand_no": "B005", "win_odds": 14.0, "field_size": 4},
+        ]
+        rev = evaluate_post_race_review(
+            snapshots=[snap],
+            recent_results=results,
+            archived_scratched={"2026-12-26": {1: {3}}},
+        )
+        r1 = rev["daily_reviews"][0]["races"][0]
+        self.assertNotIn("#3 晚退馬", r1["legs"])
+        self.assertEqual(rev["cumulative"]["dark_horse_place_rate"], 0.0)
+        self.assertEqual(rev["cumulative"]["runners_settled"], 4)
+
+    def test_archive_cascading_lock_without_pre_race_and_noop_audit_dedup(self) -> None:
+        import json
+        import tempfile
+        from datetime import datetime
+        from post_race_review import HKT
+        from race_day_archive import archive_pre_race_snapshot, archive_race_results
+
+        rc = _build_synthetic_racecard_fixture()
+        analyzed = analyze_full_meeting(rc, _build_synthetic_recent_results_fixture())
+        m_date = analyzed["meeting"]["date"]
+        t1 = datetime(2026, 12, 29, 12, 0, 0, tzinfo=HKT)
+        t2 = datetime(2026, 12, 29, 12, 5, 0, tzinfo=HKT)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            arch_root = Path(tmpdir) / "archives"
+            snap_root = Path(tmpdir) / "snapshots"
+
+            # 1. No-op repeat archive must NOT duplicate audit/ files
+            res1 = archive_pre_race_snapshot(analyzed, archives_dir=arch_root, snapshots_dir=snap_root, now_hkt=t1)
+            self.assertTrue(res1["saved"])
+            res2 = archive_pre_race_snapshot(analyzed, archives_dir=arch_root, snapshots_dir=snap_root, now_hkt=t2)
+            self.assertFalse(res2["saved"])
+            self.assertEqual(res2["reason"], "unchanged_content")
+            audit_dir = arch_root / m_date / "audit"
+            audit_files = list(audit_dir.glob("*.json")) if audit_dir.exists() else []
+            self.assertEqual(len(audit_files), 0)
+
+            # 2. Cascading lock when pre_race_snapshot.json is absent (like 2026-12-26)
+            d2 = "2026-12-26"
+            d2_dir = arch_root / d2
+            d2_dir.mkdir(parents=True, exist_ok=True)
+            (d2_dir / "latest_odds_snapshot.json").write_text(
+                json.dumps({"race_date": d2, "total_races": 1, "locked": False, "races": [{"race_no": 1}]}),
+                encoding="utf-8",
+            )
+            (d2_dir / "scratched_runners.json").write_text(
+                json.dumps({"race_date": d2, "locked": False, "by_race": {"1": [3]}}),
+                encoding="utf-8",
+            )
+            archive_race_results(
+                d2,
+                [
+                    {"date": d2, "race_no": 1, "place": 1, "horse_name": "勝馬", "brand_no": "X1", "win_odds": 3.0},
+                    {"date": d2, "race_no": 1, "place": 2, "horse_name": "亞軍", "brand_no": "X2", "win_odds": 5.0},
+                ],
+                archives_dir=arch_root,
+                now_hkt=t2,
+            )
+            self.assertTrue(json.loads((d2_dir / "latest_odds_snapshot.json").read_text(encoding="utf-8"))["locked"])
+            self.assertTrue(json.loads((d2_dir / "scratched_runners.json").read_text(encoding="utf-8"))["locked"])
 
 
 if __name__ == "__main__":

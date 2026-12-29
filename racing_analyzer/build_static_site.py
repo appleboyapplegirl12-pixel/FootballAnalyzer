@@ -23,6 +23,7 @@ from hkjc_racing_odds import (
 )
 from models import analyze_full_meeting
 from post_race_review import (
+    _atomic_write_json,
     attach_review_insights_to_meeting,
     build_and_save_post_race_review,
     save_prediction_snapshot,
@@ -36,7 +37,12 @@ from weather_track import (
 )
 
 
-def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: int = 16) -> dict[str, Any]:
+def export_racing_site(
+    output_dir: Path,
+    refresh: bool = False,
+    max_meetings: int = 16,
+    skip_archive: bool = False,
+) -> dict[str, Any]:
     if refresh:
         print(f"正在抓取香港賽馬會最新排位表與近 {max_meetings} 次賽馬日官方賽果...")
         summary = refresh_racing_data(max_meetings=max_meetings)
@@ -110,12 +116,15 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
     analyzed["backtest"] = run_walkforward_backtest(results)
 
     # Save immutable-safe pre-race snapshot, per-date race archive & reconcile post_race_review.json
-    archive_res = sync_race_day_archive(
-        analyzed,
-        odds_payload=live_odds_payload,
-        recent_results=results,
-    )
-    snap_save_res = archive_res.get("pre_race_result") or save_prediction_snapshot(analyzed, recent_results=results)
+    if skip_archive:
+        snap_save_res = {"reason": "skipped_already_archived"}
+    else:
+        archive_res = sync_race_day_archive(
+            analyzed,
+            odds_payload=live_odds_payload,
+            recent_results=results,
+        )
+        snap_save_res = archive_res.get("pre_race_result") or save_prediction_snapshot(analyzed, recent_results=results)
     post_race_review = build_and_save_post_race_review(recent_results=results)
     analyzed["post_race_review"] = post_race_review
     attach_review_insights_to_meeting(analyzed, post_race_review)
@@ -133,17 +142,13 @@ def export_racing_site(output_dir: Path, refresh: bool = False, max_meetings: in
     shared_css = BASE_DIR.parent / "football_analyzer" / "static" / "styles.css"
     if shared_css.exists():
         shutil.copy2(shared_css, static_out / "styles.css")
+    else:
+        print(f"⚠️ 找不到共用樣式表：{shared_css}（靜態頁將缺少 styles.css）", file=sys.stderr)
 
     snap_path = data_out / "racing_snapshot.json"
-    snap_path.write_text(
-        json.dumps(analyzed, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    _atomic_write_json(snap_path, analyzed, compact=True)
     review_out_path = data_out / "post_race_review.json"
-    review_out_path.write_text(
-        json.dumps(post_race_review, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    _atomic_write_json(review_out_path, post_race_review, compact=True)
     size_kb = snap_path.stat().st_size / 1024.0
     bt_ok = analyzed.get("backtest", {}).get("ok")
     bt_races = analyzed.get("backtest", {}).get("summary", {}).get("races_evaluated", 0) if bt_ok else 0
@@ -169,8 +174,18 @@ def main() -> None:
     parser.add_argument("--refresh", action="store_true", help="Fetch fresh HKJC data first")
     parser.add_argument("--max-meetings", type=int, default=16, help="Number of past meetings for stats")
     parser.add_argument("--output", default=str(BASE_DIR / "dist"), help="Output directory")
+    parser.add_argument(
+        "--skip-archive",
+        action="store_true",
+        help="Skip sync_race_day_archive() when already executed in the same job",
+    )
     args = parser.parse_args()
-    export_racing_site(Path(args.output), refresh=args.refresh, max_meetings=args.max_meetings)
+    export_racing_site(
+        Path(args.output),
+        refresh=args.refresh,
+        max_meetings=args.max_meetings,
+        skip_archive=args.skip_archive,
+    )
 
 
 if __name__ == "__main__":

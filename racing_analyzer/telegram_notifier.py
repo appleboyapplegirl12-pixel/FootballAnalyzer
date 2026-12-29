@@ -26,9 +26,15 @@ from hkjc_racing_odds import enrich_meeting_with_live_odds, load_live_odds_cache
 from models import analyze_full_meeting
 from post_race_review import (
     _find_ev_bucket_key,
+    _merge_result_rows,
     attach_review_insights_to_meeting,
     build_and_save_post_race_review,
     build_review_insights_index,
+    evaluate_post_race_review,
+    is_review_already_notified,
+    load_all_prediction_snapshots,
+    load_archived_race_results,
+    load_archived_scratched_by_date,
     load_last_review_notified_date,
     load_post_race_review,
     mark_review_notified_date,
@@ -455,6 +461,9 @@ def send_telegram_messages(
     dashboard_url: str | None = None,
     button_text: str = "🏇 打開手機版香港賽馬 Dashboard",
 ) -> bool:
+    if requests is None:
+        print("Telegram send failed: Python 'requests' package is not installed.", file=sys.stderr)
+        return False
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     all_ok = True
     for idx, text in enumerate(messages):
@@ -470,10 +479,23 @@ def send_telegram_messages(
                     [{"text": button_text, "url": dashboard_url}]
                 ]
             }
-        resp = requests.post(url, json=payload, timeout=20)
+        try:
+            resp = requests.post(url, json=payload, timeout=20)
+        except Exception as exc:
+            print(f"Telegram send exception on chunk {idx + 1}/{len(messages)}: {exc}", file=sys.stderr)
+            all_ok = False
+            continue
         if resp.status_code != 200:
             print(f"Telegram send failed ({resp.status_code}): {resp.text}", file=sys.stderr)
             all_ok = False
+            continue
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and body.get("ok") is False:
+                print(f"Telegram API error (ok=false): {body}", file=sys.stderr)
+                all_ok = False
+        except Exception:
+            pass
     return all_ok
 
 
@@ -512,9 +534,33 @@ def main() -> None:
             print(f"已成功發送 {len(msgs)} 則香港賽馬 Telegram 簡報。")
 
     if args.mode in ("review", "both"):
-        target_date = args.review_date.strip()
-        rev = build_and_save_post_race_review() if target_date else (load_post_race_review() or build_and_save_post_race_review())
-        target_date = target_date or (rev.get("latest_settled_date") or "")
+        requested_date = args.review_date.strip()
+        rev = load_post_race_review()
+        has_requested = bool(
+            requested_date
+            and isinstance(rev, dict)
+            and any(d.get("date") == requested_date for d in (rev.get("daily_reviews") or []))
+        )
+        need_compute = (not isinstance(rev, dict)) or (bool(requested_date) and not has_requested)
+        if need_compute:
+            if args.dry_run:
+                # Strict read-only dry-run: evaluate in-memory without modifying snapshots or JSON files
+                merged_res = _merge_result_rows(load_recent_results(), load_archived_race_results())
+                rev = evaluate_post_race_review(
+                    snapshots=load_all_prediction_snapshots(),
+                    recent_results=merged_res,
+                    archived_scratched=load_archived_scratched_by_date(),
+                )
+            else:
+                rev = build_and_save_post_race_review()
+
+        target_date = requested_date or (rev.get("latest_settled_date") or "")
+        daily_list = rev.get("daily_reviews") or []
+        target_day = (
+            next((d for d in daily_list if d.get("date") == target_date), None)
+            if target_date
+            else (daily_list[0] if daily_list else None)
+        )
         review_msgs = build_post_race_review_messages(
             dashboard_url=url,
             review_date=target_date or None,
@@ -530,8 +576,21 @@ def main() -> None:
                 print(m)
             return
 
-        last_notified = load_last_review_notified_date()
-        if target_date and not args.force_review and last_notified == target_date:
+        races_settled = int((target_day or {}).get("races_settled") or 0)
+        races_total = int((target_day or {}).get("races_total") or 0)
+        races_pending = int((target_day or {}).get("races_pending") or max(0, races_total - races_settled))
+        if target_date and races_pending > 0 and not args.force_review:
+            print(
+                f"賽日 {target_date} 目前僅結算 {races_settled}/{races_total} 場（尚有 {races_pending} 場未完場），"
+                "暫緩推送 Telegram 檢討報告以避免不完整早推鎖死（可用 --force-review 強制發送）。"
+            )
+            return
+
+        if target_date and not args.force_review and is_review_already_notified(
+            target_date,
+            races_settled=races_settled,
+            races_total=races_total,
+        ):
             print(f"賽日 {target_date} 的賽後檢討已推送過，略過重複發送（可用 --force-review 強制重發）。")
             return
 
@@ -549,7 +608,11 @@ def main() -> None:
         if not ok:
             sys.exit(1)
         if target_date:
-            mark_review_notified_date(target_date)
+            mark_review_notified_date(
+                target_date,
+                races_settled=races_settled,
+                races_total=races_total,
+            )
         print(f"已成功發送 {len(review_msgs)} 則香港賽馬完場檢討摘要（{target_date}）。")
 
 

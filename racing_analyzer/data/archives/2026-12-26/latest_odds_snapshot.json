@@ -9,7 +9,7 @@
   "updated_at": "2026-12-26 23:25 HKT",
   "open_races": 0,
   "total_races": 11,
-  "locked": false,
+  "locked": true,
   "value_picks": [],
   "races": [
     {

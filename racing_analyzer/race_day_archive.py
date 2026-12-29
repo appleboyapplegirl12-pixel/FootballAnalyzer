@@ -332,17 +332,49 @@ def archive_pre_race_snapshot(
         "races": merged_races,
     }
 
-    if existing is not None and updated_count == 0 and snapshot_doc["locked"] == existing.get("locked"):
-        return {
-            "saved": False,
-            "reason": "preserved_existing_snapshot",
-            "race_date": m_date,
-            "path": str(pre_race_path),
-            "preserved_races": preserved_count,
-            "scratched_hash": meeting_scr_hash,
-            "snapshot_key": snapshot_key,
-            "scratched_changed_races": [],
+    def _strip_volatile_pre_race(doc: dict[str, Any]) -> dict[str, Any]:
+        out = {
+            k: v
+            for k, v in doc.items()
+            if k not in ("snapshot_timestamp", "updated_at", "first_captured_at")
         }
+        races_clean = []
+        for r in doc.get("races") or []:
+            if isinstance(r, dict):
+                races_clean.append(
+                    {
+                        rk: rv
+                        for rk, rv in r.items()
+                        if rk not in ("captured_at", "first_captured_at", "pre_race_updates")
+                    }
+                )
+        out["races"] = races_clean
+        return out
+
+    if existing is not None:
+        if updated_count == 0 and snapshot_doc["locked"] == existing.get("locked"):
+            return {
+                "saved": False,
+                "reason": "preserved_existing_snapshot",
+                "race_date": m_date,
+                "path": str(pre_race_path),
+                "preserved_races": preserved_count,
+                "scratched_hash": meeting_scr_hash,
+                "snapshot_key": snapshot_key,
+                "scratched_changed_races": [],
+            }
+        # Guard 5: Skip no-op rewrite & duplicate audit/ backups when substantive content is unchanged
+        if not scratched_changed_races and _strip_volatile_pre_race(existing) == _strip_volatile_pre_race(snapshot_doc):
+            return {
+                "saved": False,
+                "reason": "unchanged_content",
+                "race_date": m_date,
+                "path": str(pre_race_path),
+                "preserved_races": len(merged_races),
+                "scratched_hash": meeting_scr_hash,
+                "snapshot_key": snapshot_key,
+                "scratched_changed_races": [],
+            }
 
     audit_path = ""
     if existing is not None:
@@ -771,8 +803,16 @@ def archive_race_results(
         key=lambda x: (int(x.get("race_no") or 0), int(x.get("place") or 99), int(x.get("horse_no") or 99)),
     )
     races_settled_nos = sorted({int(r["race_no"]) for r in merged_rows if r.get("race_no") is not None})
-    inferred_venue = venue or next((str(r.get("venue") or "") for r in merged_rows if r.get("venue")), "")
-    inferred_vc = venue_code or next((str(r.get("venue_code") or "") for r in merged_rows if r.get("venue_code")), "")
+    inferred_venue = (
+        venue
+        or next((str(r.get("venue") or "") for r in merged_rows if r.get("venue")), "")
+        or str((existing or {}).get("venue") or "")
+    )
+    inferred_vc = (
+        venue_code
+        or next((str(r.get("venue_code") or "") for r in merged_rows if r.get("venue_code")), "")
+        or str((existing or {}).get("venue_code") or "")
+    )
 
     doc: dict[str, Any] = {
         "schema_version": 1,
@@ -786,13 +826,23 @@ def archive_race_results(
         "rows_count": len(merged_rows),
         "results": merged_rows,
     }
-    _atomic_write_json(out_path, doc, compact=False)
+    results_unchanged = bool(
+        existing
+        and existing.get("results") == merged_rows
+        and existing.get("venue") == inferred_venue
+        and existing.get("venue_code") == inferred_vc
+    )
+    if not results_unchanged:
+        _atomic_write_json(out_path, doc, compact=False)
 
-    # Lock settled races inside archived pre_race_snapshot.json & latest_odds_snapshot.json
+    # Lock settled races inside archived pre_race_snapshot.json & cascade lock to
+    # latest_odds_snapshot.json / scratched_runners.json even when pre_race_snapshot.json is absent.
+    settled_set = set(races_settled_nos)
     pre_path = archive_dir / "pre_race_snapshot.json"
     pre_doc = _read_json_safe(pre_path)
-    if pre_doc and races_settled_nos:
-        settled_set = set(races_settled_nos)
+    meeting_all_settled = False
+
+    if pre_doc and settled_set:
         changed_lock = False
         rnos_all = set()
         for r in pre_doc.get("races") or []:
@@ -802,18 +852,35 @@ def archive_race_results(
                 if rn in settled_set and not r.get("locked"):
                     r["locked"] = True
                     changed_lock = True
-        if rnos_all and rnos_all.issubset(settled_set) and not pre_doc.get("locked"):
-            pre_doc["locked"] = True
-            changed_lock = True
+        if rnos_all and rnos_all.issubset(settled_set):
+            meeting_all_settled = True
+            if not pre_doc.get("locked"):
+                pre_doc["locked"] = True
+                changed_lock = True
         if changed_lock:
             _atomic_write_json(pre_path, pre_doc, compact=False)
-            if pre_doc.get("locked"):
-                for aux_name in ("latest_odds_snapshot.json", "scratched_runners.json"):
-                    aux_p = archive_dir / aux_name
-                    aux_doc = _read_json_safe(aux_p)
-                    if aux_doc and not aux_doc.get("locked"):
-                        aux_doc["locked"] = True
-                        _atomic_write_json(aux_p, aux_doc, compact=False)
+    elif settled_set:
+        # Fallback: infer expected race numbers from latest_odds_snapshot.json when pre_race_snapshot.json does not exist
+        odds_doc = _read_json_safe(archive_dir / "latest_odds_snapshot.json")
+        if isinstance(odds_doc, dict):
+            odds_rnos = {
+                int(r["race_no"])
+                for r in (odds_doc.get("races") or [])
+                if isinstance(r, dict) and r.get("race_no") is not None
+            }
+            total_races = int(odds_doc.get("total_races") or len(odds_rnos) or 0)
+            if odds_rnos and odds_rnos.issubset(settled_set):
+                meeting_all_settled = True
+            elif total_races > 0 and len(settled_set) >= total_races:
+                meeting_all_settled = True
+
+    if meeting_all_settled:
+        for aux_name in ("latest_odds_snapshot.json", "scratched_runners.json"):
+            aux_p = archive_dir / aux_name
+            aux_doc = _read_json_safe(aux_p)
+            if aux_doc and not aux_doc.get("locked"):
+                aux_doc["locked"] = True
+                _atomic_write_json(aux_p, aux_doc, compact=False)
 
     return {
         "saved": True,
@@ -1051,6 +1118,11 @@ def main() -> None:
         recent_results=results,
         dist_dir=Path(args.update_dist) if args.update_dist.strip() else None,
     )
+    if not summary.get("race_date") and rev_summary.get("race_date"):
+        summary["race_date"] = str(rev_summary["race_date"])
+    daily_rev = rev_summary.get("daily_review") or {}
+    if not summary.get("venue") and daily_rev.get("venue"):
+        summary["venue"] = str(daily_rev["venue"])
     if rev_summary.get("settled_races_count", 0) > summary["settled_races_count"]:
         summary["settled_races_count"] = int(rev_summary["settled_races_count"])
 

@@ -643,13 +643,35 @@ def save_prediction_snapshot(
     }
 
 
-def _snapshot_priority_key(doc: dict[str, Any]) -> tuple[int, int, int, str]:
+def _parse_snapshot_ts_epoch(raw: Any) -> float:
+    """Parse ISO-8601 or 'YYYY-MM-DD HH:MM HKT' timestamps into a comparable UTC epoch float."""
+    s = str(raw or "").strip()
+    if not s:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=HKT)
+        return dt.timestamp()
+    except Exception:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S HKT", "%Y-%m-%d %H:%M HKT", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.strptime(s, fmt).replace(tzinfo=HKT)
+            return dt.timestamp()
+        except Exception:
+            continue
+    return 0.0
+
+
+def _snapshot_priority_key(doc: dict[str, Any]) -> tuple[int, int, int, float, str]:
     """Ranking key when deduplicating snapshots for the same race date across snapshots_dir & archives_dir."""
     locked = 1 if doc.get("locked") else 0
     live_open = int(doc.get("live_odds_open_races") or 0)
     races_n = len(doc.get("races") or [])
-    ts = str(doc.get("snapshot_timestamp") or doc.get("updated_at") or "")
-    return (locked, live_open, races_n, ts)
+    raw_ts = str(doc.get("snapshot_timestamp") or doc.get("updated_at") or "")
+    ts_epoch = _parse_snapshot_ts_epoch(raw_ts)
+    return (locked, live_open, races_n, ts_epoch, raw_ts)
 
 
 def load_all_prediction_snapshots(
@@ -708,6 +730,43 @@ def load_archived_race_results(
         except Exception:
             continue
     return rows
+
+
+def load_archived_scratched_by_date(
+    archives_dir: Path | None = ARCHIVES_DIR,
+) -> dict[str, dict[int, set[int]]]:
+    """Load archived scratched horse numbers from `archives/<YYYY-MM-DD>/scratched_runners.json`."""
+    if not archives_dir or not archives_dir.exists():
+        return {}
+    out: dict[str, dict[int, set[int]]] = {}
+    for p in sorted(archives_dir.glob("*/scratched_runners.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                continue
+            r_date = str(doc.get("race_date") or p.parent.name or "").strip()
+            by_race = doc.get("by_race")
+            if not r_date or not isinstance(by_race, dict):
+                continue
+            day_map = out.setdefault(r_date, {})
+            for rno_raw, hnos in by_race.items():
+                try:
+                    rno_int = int(rno_raw)
+                except Exception:
+                    continue
+                if not isinstance(hnos, list):
+                    continue
+                parsed_set = day_map.setdefault(rno_int, set())
+                for h in hnos:
+                    try:
+                        h_int = int(h)
+                        if h_int > 0:
+                            parsed_set.add(h_int)
+                    except Exception:
+                        continue
+        except Exception:
+            continue
+    return out
 
 
 def _merge_result_rows(
@@ -1045,6 +1104,7 @@ def evaluate_post_race_review(
     min_ev: float = DEFAULT_MIN_EV,
     min_odds: float = DEFAULT_MIN_ODDS,
     max_odds: float = DEFAULT_MAX_ODDS,
+    archived_scratched: dict[str, dict[int, set[int]]] | None = None,
 ) -> dict[str, Any]:
     """
     Reconcile saved pre-race snapshots chronologically against official HKJC results.
@@ -1182,10 +1242,29 @@ def evaluate_post_race_review(
                 day_unsettled_count += 1
                 continue
 
+            # Exclude late-scratched runners (recorded in snapshot or archived scratched_runners.json)
+            # that did not actually run (absent from matched_rows) from calibration, legs, top3, and dark_horse.
+            race_scratched_nos: set[int] = set()
+            for raw_s in sr.get("scratched_nos") or []:
+                try:
+                    race_scratched_nos.add(int(raw_s))
+                except Exception:
+                    pass
+            if archived_scratched:
+                race_scratched_nos.update(archived_scratched.get(m_date, {}).get(rno, set()))
+            late_scratched_nos = {hno for hno in race_scratched_nos if hno not in matched_rows}
+
+            active_runners_snap = [
+                r for r in runners_snap
+                if int(r["horse_no"]) not in late_scratched_nos
+            ]
+            if not active_runners_snap:
+                active_runners_snap = list(runners_snap)
+
             # Determine pre-race live odds vs official SP fallback for EV calculation
             pre_race_odds_map = {
                 int(r["horse_no"]): float(r["live_win_odds"])
-                for r in runners_snap
+                for r in active_runners_snap
                 if _safe_float(r.get("live_win_odds")) and float(r["live_win_odds"]) > 1.0
             }
             use_pre_race_odds = len(pre_race_odds_map) >= 2
@@ -1195,18 +1274,25 @@ def evaluate_post_race_review(
 
             # Compute market-blended probabilities consistently with backtester.py
             blended_map = (
-                blend_with_market_odds(runners_snap, eval_odds_map, model_weight=model_weight)
+                blend_with_market_odds(active_runners_snap, eval_odds_map, model_weight=model_weight)
                 if eval_odds_map
                 else {}
             )
 
-            # Calibration accumulation for this race
-            n_run = len(runners_snap)
+            # Calibration accumulation for this race (over active/non-scratched runners only)
+            n_run = len(active_runners_snap)
+            raw_mod = {
+                int(r["horse_no"]): max(1e-6, float(r.get("win_prob") or (1.0 / n_run)))
+                for r in active_runners_snap
+            }
+            sum_mod = sum(raw_mod.values()) or 1.0
+            norm_mod = {k: v / sum_mod for k, v in raw_mod.items()}
+
             raw_mkt = {
                 int(r["horse_no"]): blended_map[int(r["horse_no"])]["mkt_prob"]
                 if int(r["horse_no"]) in blended_map
                 else (1.0 / n_run)
-                for r in runners_snap
+                for r in active_runners_snap
             }
             sum_mkt = sum(raw_mkt.values()) or 1.0
             norm_mkt = {k: v / sum_mkt for k, v in raw_mkt.items()}
@@ -1221,23 +1307,24 @@ def evaluate_post_race_review(
                         else float(r.get("win_prob") or (1.0 / n_run))
                     )
                 )
-                for r in runners_snap
+                for r in active_runners_snap
             }
             sum_bld = sum(raw_bld.values()) or 1.0
             norm_bld = {k: v / sum_bld for k, v in raw_bld.items()}
 
-            race_has_matched_winner = any(
-                int(matched_rows[int(r["horse_no"])].get("place") or 99) == 1
-                for r in runners_snap
-                if int(r["horse_no"]) in matched_rows
-            )
-            if race_has_matched_winner:
+            matched_winner_hnos = [
+                int(r["horse_no"])
+                for r in active_runners_snap
+                if int(r["horse_no"]) in matched_rows and int(matched_rows[int(r["horse_no"])].get("place") or 99) == 1
+            ]
+            if matched_winner_hnos:
                 cal_races += 1
-                for r in runners_snap:
+                n_win = len(matched_winner_hnos)
+                for r in active_runners_snap:
                     hno = int(r["horse_no"])
                     mrow = matched_rows.get(hno)
                     y = 1.0 if (mrow and int(mrow.get("place") or 99) == 1) else 0.0
-                    p_mod = max(1e-6, float(r.get("win_prob") or (1.0 / n_run)))
+                    p_mod = max(1e-6, norm_mod[hno])
                     p_mkt = max(1e-6, norm_mkt[hno])
                     p_bld = max(1e-6, norm_bld[hno])
                     cal_runners += 1
@@ -1245,15 +1332,25 @@ def evaluate_post_race_review(
                     market_brier += (p_mkt - y) ** 2
                     blended_brier += (p_bld - y) ** 2
                     if y > 0.5:
-                        model_ll += -math.log(p_mod)
-                        market_ll += -math.log(p_mkt)
-                        blended_ll += -math.log(p_bld)
+                        model_ll += (-math.log(p_mod)) / n_win
+                        market_ll += (-math.log(p_mkt)) / n_win
+                        blended_ll += (-math.log(p_bld)) / n_win
 
-            # Evaluate Banker, Legs, Top-3, Dark Horse hits
+            # Evaluate Banker, Legs, Top-3, Dark Horse hits (excluding late-scratched non-runners)
+            def _is_late_scratched_ref(ref: dict[str, Any] | None) -> bool:
+                if not isinstance(ref, dict) or not late_scratched_nos:
+                    return False
+                try:
+                    return ref.get("horse_no") is not None and int(ref["horse_no"]) in late_scratched_nos
+                except Exception:
+                    return False
+
             bk = sr.get("banker") or {}
-            legs = sr.get("legs") or []
-            top3 = sr.get("top3") or []
-            dk = sr.get("dark_horse") or {}
+            bk_late_scratched = _is_late_scratched_ref(bk)
+            legs = [lg for lg in (sr.get("legs") or []) if not _is_late_scratched_ref(lg)]
+            top3 = [t_ref for t_ref in (sr.get("top3") or []) if not _is_late_scratched_ref(t_ref)]
+            raw_dk = sr.get("dark_horse") or {}
+            dk = {} if _is_late_scratched_ref(raw_dk) else raw_dk
             tier = str(sr.get("tier") or bk.get("tier") or "C")
             if tier not in TIER_ORDER:
                 tier = "C"
@@ -1302,7 +1399,7 @@ def evaluate_post_race_review(
                 else None
             ) or _safe_float(bk.get("live_win_odds"))
             bk_flat_pnl: float | None = None
-            if bk_actual_odds is not None and bk_actual_odds > 1.0:
+            if not bk_late_scratched and bk_actual_odds is not None and bk_actual_odds > 1.0:
                 bk_flat_pnl = round((bk_actual_odds - 1.0) if bk_win else -1.0, 2)
                 day_banker_flat_staked += 1.0
                 day_banker_flat_profit += bk_flat_pnl
@@ -1790,6 +1887,7 @@ def build_and_save_post_race_review(
     results = _merge_result_rows(base_results, archived_results)
     lock_settled_snapshots(results, snapshots_dir=snapshots_dir, archives_dir=archives_dir)
     snapshots = load_all_prediction_snapshots(snapshots_dir=snapshots_dir, archives_dir=archives_dir)
+    archived_scratched = load_archived_scratched_by_date(archives_dir=archives_dir)
     review = evaluate_post_race_review(
         snapshots=snapshots,
         recent_results=results,
@@ -1797,6 +1895,7 @@ def build_and_save_post_race_review(
         min_ev=min_ev,
         min_odds=min_odds,
         max_odds=max_odds,
+        archived_scratched=archived_scratched,
     )
     if output_path.exists():
         try:
@@ -1884,24 +1983,97 @@ def load_post_race_review(path: Path = REVIEW_OUTPUT_PATH) -> dict[str, Any] | N
         return None
 
 
-def load_last_review_notified_date(path: Path = REVIEW_NOTIFIED_PATH) -> str | None:
+def load_review_notified_state(path: Path = REVIEW_NOTIFIED_PATH) -> dict[str, Any]:
+    """Load notified review dates mapping (backward-compatible with legacy single-date JSON)."""
     if not path.exists():
-        return None
+        return {"last_notified_date": None, "notified_dates": {}}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return str(data.get("last_notified_date") or "").strip() or None
+        if not isinstance(data, dict):
+            return {"last_notified_date": None, "notified_dates": {}}
+        raw_map = data.get("notified_dates")
+        notified_dates: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                d = str(k or "").strip()
+                if d:
+                    notified_dates[d] = dict(v) if isinstance(v, dict) else {"notified_at": str(v or "")}
+        legacy_date = str(data.get("last_notified_date") or "").strip()
+        if legacy_date and legacy_date not in notified_dates:
+            notified_dates[legacy_date] = {
+                "notified_at": str(data.get("notified_at") or ""),
+                "complete": True,
+            }
+        latest = max(notified_dates.keys()) if notified_dates else (legacy_date or None)
+        return {"last_notified_date": latest, "notified_dates": notified_dates}
     except Exception:
-        return None
+        return {"last_notified_date": None, "notified_dates": {}}
 
 
-def mark_review_notified_date(meeting_date: str, path: Path = REVIEW_NOTIFIED_PATH) -> None:
-    if not meeting_date:
+def load_last_review_notified_date(path: Path = REVIEW_NOTIFIED_PATH) -> str | None:
+    return load_review_notified_state(path).get("last_notified_date")
+
+
+def is_review_already_notified(
+    meeting_date: str,
+    *,
+    races_settled: int | None = None,
+    races_total: int | None = None,
+    path: Path = REVIEW_NOTIFIED_PATH,
+) -> bool:
+    """Return True if `meeting_date` was already notified (with equal or fuller settlement coverage)."""
+    d = str(meeting_date or "").strip()
+    if not d:
+        return False
+    state = load_review_notified_state(path)
+    entry = (state.get("notified_dates") or {}).get(d)
+    if not entry:
+        return False
+    prev_settled = entry.get("races_settled")
+    prev_complete = entry.get("complete")
+    if prev_complete is False and races_settled is not None and prev_settled is not None:
+        if int(races_settled) > int(prev_settled):
+            return False
+    if (
+        prev_complete is False
+        and races_settled is not None
+        and races_total is not None
+        and int(races_total) > 0
+        and int(races_settled) >= int(races_total)
+    ):
+        return False
+    return True
+
+
+def mark_review_notified_date(
+    meeting_date: str,
+    path: Path = REVIEW_NOTIFIED_PATH,
+    *,
+    races_settled: int | None = None,
+    races_total: int | None = None,
+) -> None:
+    d = str(meeting_date or "").strip()
+    if not d:
         return
+    state = load_review_notified_state(path)
+    notified_dates = dict(state.get("notified_dates") or {})
+    now_str = _fmt_hkt()
+    complete = True
+    if races_settled is not None and races_total is not None and int(races_total) > 0:
+        complete = int(races_settled) >= int(races_total)
+    rec: dict[str, Any] = {"notified_at": now_str, "complete": complete}
+    if races_settled is not None:
+        rec["races_settled"] = int(races_settled)
+    if races_total is not None:
+        rec["races_total"] = int(races_total)
+    notified_dates[d] = rec
+    latest_date = max(notified_dates.keys())
     _atomic_write_json(
         path,
         {
-            "last_notified_date": meeting_date,
-            "notified_at": _fmt_hkt(),
+            "last_notified_date": latest_date,
+            "notified_at": now_str,
+            "notified_dates": dict(sorted(notified_dates.items())),
         },
         compact=False,
     )

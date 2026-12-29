@@ -1,0 +1,222 @@
+name: HKJC Racing Post-Race Settlement & Pages Sync
+
+on:
+  schedule:
+    # 週末日賽完場結算＋更新賽馬 Pages：18:50 HKT (UTC 10:50)
+    - cron: "50 10 * * 6,0"
+    # 夜賽／假期賽完場結算＋更新賽馬 Pages：23:40 HKT (UTC 15:40) 及 00:15 HKT (UTC 16:15) 雙保險
+    - cron: "40 15 * * *"
+    - cron: "15 16 * * *"
+
+  workflow_dispatch:
+    inputs:
+      send_telegram:
+        description: "結算並發布 Pages 後是否發送 Telegram 賽後檢討（預設 false 避免與 AutoStockScreener 重複）"
+        required: true
+        default: false
+        type: boolean
+      force_review:
+        description: "即使該賽日已推送過，仍強制重發 Telegram 賽後檢討"
+        required: false
+        default: false
+        type: boolean
+      max_meetings:
+        description: "抓取最近賽馬日數量（預設 16）"
+        required: false
+        default: "16"
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "quant-pages"
+  cancel-in-progress: false
+
+jobs:
+  settle-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      should_deploy: ${{ steps.check.outputs.should_deploy }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt lxml
+
+      - name: Sync Pre-Race Snapshots & Archives from AutoStockScreener
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          rm -rf /tmp/ass_sync
+          if git clone --depth=1 "https://github.com/${OWNER}/AutoStockScreener.git" /tmp/ass_sync; then
+            python - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          src_root = Path("/tmp/ass_sync/racing_analyzer/data")
+          dst_root = Path("racing_analyzer/data")
+
+          src_snaps = src_root / "prediction_snapshots"
+          dst_snaps = dst_root / "prediction_snapshots"
+          dst_snaps.mkdir(parents=True, exist_ok=True)
+          if src_snaps.exists():
+              for f in src_snaps.glob("*.json"):
+                  target = dst_snaps / f.name
+                  if not target.exists():
+                      shutil.copy2(f, target)
+                      print(f"Synced new snapshot: {f.name}")
+                  else:
+                      try:
+                          s_data = json.loads(f.read_text(encoding="utf-8"))
+                          d_data = json.loads(target.read_text(encoding="utf-8"))
+                          s_live = bool(s_data.get("live_odds_available"))
+                          d_live = bool(d_data.get("live_odds_available"))
+                          s_upd = str(s_data.get("updated_at") or "")
+                          d_upd = str(d_data.get("updated_at") or "")
+                          if (s_live and not d_live) or (s_live == d_live and s_upd > d_upd):
+                              if d_data.get("first_captured_at") and not s_data.get("first_captured_at"):
+                                  s_data["first_captured_at"] = d_data["first_captured_at"]
+                              target.write_text(json.dumps(s_data, ensure_ascii=False, indent=2), encoding="utf-8")
+                              print(f"Updated snapshot from AutoStockScreener: {f.name}")
+                      except Exception as exc:
+                          print(f"Skipped snapshot merge {f.name}: {exc}")
+
+          src_arch = src_root / "archives"
+          dst_arch = dst_root / "archives"
+          if src_arch.exists():
+              for p in src_arch.rglob("*"):
+                  if p.is_file():
+                      rel = p.relative_to(src_arch)
+                      target = dst_arch / rel
+                      if not target.exists():
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copy2(p, target)
+                          print(f"Synced archive file: {rel}")
+          PY
+          else
+            echo "無法讀取 AutoStockScreener 快照，沿用本 repo 現有賽馬快照。"
+          fi
+          rm -rf /tmp/ass_sync
+
+      - name: Refresh Official Results, Settle Review & Build Racing Dashboard (/racing/)
+        env:
+          HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
+          MAX_MEETINGS: ${{ inputs.max_meetings || '16' }}
+        run: |
+          python racing_analyzer/build_static_site.py \
+            --refresh \
+            --max-meetings "${MAX_MEETINGS}" \
+            --output football_analyzer/dist/racing
+
+      - name: Detect Settlement Changes & Persist Data
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for p in racing_analyzer/data/archives racing_analyzer/data/prediction_snapshots racing_analyzer/data/post_race_review.json; do
+            if [ -e "$p" ]; then
+              git add "$p"
+            fi
+          done
+          CHANGED="false"
+          if ! git diff --cached --quiet; then
+            CHANGED="true"
+            git commit -m "chore(racing): settle post-race review & persist snapshots [skip ci]"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+          else
+            echo "No new post-race settlement changes."
+          fi
+
+          if [ "${CHANGED}" = "true" ] || [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "should_deploy=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "should_deploy=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Preserve Live Football Dashboard (/) in Unified Pages Bundle
+        if: steps.check.outputs.should_deploy == 'true'
+        run: |
+          mkdir -p football_analyzer/dist/static football_analyzer/dist/data
+          cp football_analyzer/static/index.html football_analyzer/dist/index.html
+          cp football_analyzer/static/styles.css football_analyzer/dist/static/styles.css
+          cp football_analyzer/static/app.js football_analyzer/dist/static/app.js
+          touch football_analyzer/dist/.nojekyll
+          BASE_PAGES_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          curl -fsSL "${BASE_PAGES_URL}/data/snapshot.json?t=$(date +%s)" -o football_analyzer/dist/data/snapshot.json || true
+          curl -fsSL "${BASE_PAGES_URL}/manifest.json" -o football_analyzer/dist/manifest.json || true
+          curl -fsSL "${BASE_PAGES_URL}/icon.svg" -o football_analyzer/dist/icon.svg || true
+
+      - name: Configure GitHub Pages
+        if: steps.check.outputs.should_deploy == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Unified GitHub Pages Artifact
+        if: steps.check.outputs.should_deploy == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: football_analyzer/dist
+
+  deploy-pages:
+    needs: settle-and-build
+    if: needs.settle-and-build.outputs.should_deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Updated Racing Post-Race Review to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  notify-telegram:
+    needs: deploy-pages
+    if: github.event_name == 'workflow_dispatch' && inputs.send_telegram == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt lxml
+
+      - name: Send HKJC Post-Race Review to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ vars.RACING_PAGES_REPO || 'FootballAnalyzer' }}/racing/index.html?r=${{ github.run_id }}
+          FORCE_REVIEW: ${{ inputs.force_review || false }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "${FORCE_REVIEW}" = "true" ]; then
+            EXTRA_ARGS="--force-review"
+          fi
+          python racing_analyzer/telegram_notifier.py --mode review ${EXTRA_ARGS}

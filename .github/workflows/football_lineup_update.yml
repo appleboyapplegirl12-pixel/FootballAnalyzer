@@ -69,13 +69,15 @@ jobs:
           curl -fsSL "${BASE_PAGES_URL}/manifest.json" -o football_analyzer/dist/manifest.json || true
           curl -fsSL "${BASE_PAGES_URL}/icon.svg" -o football_analyzer/dist/icon.svg || true
 
-          # Preserve live /racing/ dashboard & racing_snapshot.json so racing never breaks
+          # Preserve live /racing/ dashboard, racing_snapshot.json & post_race_review.json so racing never breaks
           mkdir -p football_analyzer/dist/racing/static football_analyzer/dist/racing/data
           cp racing_analyzer/static/index.html football_analyzer/dist/racing/index.html
           cp racing_analyzer/static/app.js football_analyzer/dist/racing/static/app.js
           cp football_analyzer/static/styles.css football_analyzer/dist/racing/static/styles.css
           LIVE_RACE_URL="${BASE_PAGES_URL}/racing/data/racing_snapshot.json?t=$(date +%s)"
           curl -fsSL "${LIVE_RACE_URL}" -o football_analyzer/dist/racing/data/racing_snapshot.json || true
+          LIVE_REVIEW_URL="${BASE_PAGES_URL}/racing/data/post_race_review.json?t=$(date +%s)"
+          curl -fsSL "${LIVE_REVIEW_URL}" -o football_analyzer/dist/racing/data/post_race_review.json || cp racing_analyzer/data/post_race_review.json football_analyzer/dist/racing/data/post_race_review.json || true
 
       - name: Commit Updated Snapshot Only If Diff Exists
         if: steps.lineup.outputs.changed == 'true'

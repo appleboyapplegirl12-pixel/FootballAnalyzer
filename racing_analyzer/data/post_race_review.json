@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generated_at": "2026-12-27 18:45 HKT",
+  "generated_at": "2026-12-28 18:13 HKT",
   "config": {
     "model_weight": 0.35,
     "min_ev": 0.05,
@@ -31,7 +31,7 @@
     "top3_q_hits": 2,
     "top3_q_rate": 0.1818,
     "dark_horse_places": 2,
-    "dark_horse_place_rate": 0.1818,
+    "dark_horse_place_rate": 0.2,
     "banker_flat_staked": 11.0,
     "banker_flat_profit": -7.4,
     "banker_flat_roi_pct": -67.27,
@@ -51,12 +51,12 @@
     "overbet_gate_blocked": 0,
     "calibration": {
       "races": 11,
-      "model_logloss": 2.4956,
-      "market_logloss": 2.4716,
-      "blended_logloss": 2.4752,
-      "model_brier": 0.06957,
-      "market_brier": 0.06988,
-      "blended_brier": 0.06945
+      "model_logloss": 2.4871,
+      "market_logloss": 2.459,
+      "blended_logloss": 2.4641,
+      "model_brier": 0.07001,
+      "market_brier": 0.07023,
+      "blended_brier": 0.06983
     }
   },
   "tier_breakdown": [
@@ -607,7 +607,6 @@
             ]
           },
           "legs": [
-            "#3 大才",
             "#7 海鑽石",
             "#9 牛精豪情"
           ],

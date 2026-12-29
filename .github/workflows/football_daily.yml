@@ -1,7 +1,11 @@
 name: Football & HKJC Racing Daily Quant System
 
 on:
-  # 已統一改由 cron-job.org 準點觸發（足球 12:00 / 19:30、賽馬夜賽／日賽），移除 GitHub 原生 schedule 避免遲到與重複推送
+  # 已統一改由 cron-job.org 準點觸發（足球 12:00 / 19:30、賽馬夜賽／日賽），
+  # 並支援由 AutoStockScreener 跨 repo repository_dispatch (sync-quant-pages) 主動同步 Pages
+  repository_dispatch:
+    types:
+      - sync-quant-pages
   workflow_dispatch:
     inputs:
       target:
@@ -23,9 +27,23 @@ on:
         required: false
         default: "0.06"
         type: string
+      racing_mode:
+        description: "賽馬 Telegram 推送模式（briefing / review / both）"
+        required: false
+        default: "briefing"
+        type: choice
+        options:
+          - briefing
+          - review
+          - both
+      force_review:
+        description: "是否強制重發最近已結算賽日的賽後檢討"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -41,6 +59,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -54,6 +74,64 @@ jobs:
           pip install -r requirements.txt
           pip install lxml
 
+      - name: Sync Racing Snapshots & Archives from AutoStockScreener
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          rm -rf /tmp/ass_sync
+          if git clone --depth=1 "https://github.com/${OWNER}/AutoStockScreener.git" /tmp/ass_sync; then
+            python - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          src_root = Path("/tmp/ass_sync/racing_analyzer/data")
+          dst_root = Path("racing_analyzer/data")
+
+          # 1. Merge prediction_snapshots without overwriting richer local locked snapshots
+          src_snaps = src_root / "prediction_snapshots"
+          dst_snaps = dst_root / "prediction_snapshots"
+          dst_snaps.mkdir(parents=True, exist_ok=True)
+          if src_snaps.exists():
+              for f in src_snaps.glob("*.json"):
+                  target = dst_snaps / f.name
+                  if not target.exists():
+                      shutil.copy2(f, target)
+                      print(f"Synced new snapshot: {f.name}")
+                  else:
+                      try:
+                          s_data = json.loads(f.read_text(encoding="utf-8"))
+                          d_data = json.loads(target.read_text(encoding="utf-8"))
+                          s_live = bool(s_data.get("live_odds_available"))
+                          d_live = bool(d_data.get("live_odds_available"))
+                          s_upd = str(s_data.get("updated_at") or "")
+                          d_upd = str(d_data.get("updated_at") or "")
+                          if (s_live and not d_live) or (s_live == d_live and s_upd > d_upd):
+                              if d_data.get("first_captured_at") and not s_data.get("first_captured_at"):
+                                  s_data["first_captured_at"] = d_data["first_captured_at"]
+                              target.write_text(json.dumps(s_data, ensure_ascii=False, indent=2), encoding="utf-8")
+                              print(f"Updated snapshot from AutoStockScreener: {f.name}")
+                      except Exception as exc:
+                          print(f"Skipped snapshot merge {f.name}: {exc}")
+
+          # 2. Merge missing archive files
+          src_arch = src_root / "archives"
+          dst_arch = dst_root / "archives"
+          if src_arch.exists():
+              for p in src_arch.rglob("*"):
+                  if p.is_file():
+                      rel = p.relative_to(src_arch)
+                      target = dst_arch / rel
+                      if not target.exists():
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copy2(p, target)
+                          print(f"Synced archive file: {rel}")
+          PY
+          else
+            echo "無法讀取 AutoStockScreener 快照，沿用本 repo 現有賽馬快照。"
+          fi
+          rm -rf /tmp/ass_sync
+
       - name: Build Football Dashboard (/)
         env:
           HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
@@ -64,6 +142,23 @@ jobs:
         env:
           HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
         run: python racing_analyzer/build_static_site.py --refresh --max-meetings 16 --output football_analyzer/dist/racing
+
+      - name: Persist Racing Snapshots, Archives & Post-Race Review
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for p in racing_analyzer/data/archives racing_analyzer/data/prediction_snapshots racing_analyzer/data/post_race_review.json; do
+            if [ -e "$p" ]; then
+              git add "$p"
+            fi
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(racing): persist pre-race snapshots & post-race review [skip ci]"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+          else
+            echo "No changes in racing snapshots or post-race review; skipping commit."
+          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -95,12 +190,14 @@ jobs:
 
   notify-telegram:
     needs: deploy-pages
-    if: inputs.send_telegram == true
+    if: github.event_name == 'workflow_dispatch' && inputs.send_telegram == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -129,11 +226,18 @@ jobs:
           MIN_EV: ${{ inputs.min_ev || '0.06' }}
         run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
 
-      - name: Send HKJC Horse Racing Telegram Briefing
+      - name: Send HKJC Horse Racing Telegram Briefing / Review
         if: inputs.target == 'both' || inputs.target == 'racing'
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ vars.RACING_PAGES_REPO || 'FootballAnalyzer' }}/racing/index.html?r=${{ github.run_id }}
-        run: python racing_analyzer/telegram_notifier.py
+          RACING_MODE: ${{ inputs.racing_mode || 'briefing' }}
+          FORCE_REVIEW: ${{ inputs.force_review || false }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "${FORCE_REVIEW}" = "true" ]; then
+            EXTRA_ARGS="--force-review"
+          fi
+          python racing_analyzer/telegram_notifier.py --mode "${RACING_MODE}" ${EXTRA_ARGS}

@@ -303,12 +303,12 @@ function hydrateAutoLiveOdds() {
 }
 
 async function loadRacingSnapshot() {
+  const bust = `t=${Date.now()}&r=${Math.random().toString(36).slice(2, 8)}`;
+  const fetchOpts = {
+    cache: "reload",
+    headers: { "Cache-Control": "no-cache, no-store, max-age=0", Pragma: "no-cache" },
+  };
   try {
-    const bust = `t=${Date.now()}&r=${Math.random().toString(36).slice(2, 8)}`;
-    const fetchOpts = {
-      cache: "reload",
-      headers: { "Cache-Control": "no-cache, no-store, max-age=0", Pragma: "no-cache" },
-    };
     const resp = await fetch(`data/racing_snapshot.json?${bust}`, fetchOpts);
     if (!resp.ok) throw new Error("無法載入賽馬分析快照 (data/racing_snapshot.json)");
     RACING_DATA = await resp.json();
@@ -322,16 +322,33 @@ async function loadRacingSnapshot() {
     loadSavedOdds();
     hydrateAutoLiveOdds();
     renderAll();
+    return true;
   } catch (e) {
-    document.getElementById("race-status-pill").textContent = "載入失敗";
-    document.getElementById("race-detail-container").innerHTML =
-      `<div class="card empty-state">${esc(e.message)}</div>`;
+    const pill = document.getElementById("race-status-pill");
+    if (pill) pill.textContent = "載入失敗";
+    const detail = document.getElementById("race-detail-container");
+    if (detail) {
+      detail.innerHTML = `<div class="card empty-state">${esc(e?.message || "載入失敗")}</div>`;
+    }
+    // Keep Post-Race Review tab isolated & usable even if main snapshot fails
+    if (!POST_RACE_REVIEW) {
+      try {
+        const revResp = await fetch(`data/post_race_review.json?${bust}`, fetchOpts);
+        if (revResp.ok) POST_RACE_REVIEW = await revResp.json();
+      } catch (_) {}
+    }
+    safeRenderPostRaceReview();
+    return false;
   }
 }
 
 async function reloadRacingSnapshot() {
-  await loadRacingSnapshot();
-  showToast("✅ 已繞過快取重新讀取最新賽馬排位與模型分析！");
+  const ok = await loadRacingSnapshot();
+  if (ok) {
+    showToast("✅ 已繞過快取重新讀取最新賽馬排位與模型分析！");
+  } else {
+    showToast("⚠️ 賽馬分析快照載入失敗，請檢查資料檔案或網路連線。");
+  }
 }
 
 function compBadgeHtml(label) {
@@ -349,7 +366,7 @@ function renderAll() {
   if (!RACING_DATA || !RACING_DATA.races?.length) {
     document.getElementById("race-detail-container").innerHTML =
       `<div class="card empty-state">馬會暫未公佈下一次賽馬日排位表（通常於賽前 2 日公佈）。</div>`;
-    renderPostRaceReview();
+    safeRenderPostRaceReview();
     renderBacktest();
     return;
   }
@@ -395,7 +412,7 @@ function renderAll() {
   renderRaceDetail(CURRENT_RACE_NO);
   renderBestBets();
   renderLeaderboards();
-  renderPostRaceReview();
+  safeRenderPostRaceReview();
   renderBacktest();
 }
 
@@ -1850,6 +1867,24 @@ function _tierGradeClass(tier) {
   return "grade-C";
 }
 
+function _numFixed(v, digits = 1, fallback = "-") {
+  if (v === null || v === undefined || v === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(digits) : fallback;
+}
+
+function safeRenderPostRaceReview() {
+  try {
+    renderPostRaceReview();
+  } catch (err) {
+    console.error("renderPostRaceReview failed:", err);
+    const box = document.getElementById("post-race-review-container");
+    if (box) {
+      box.innerHTML = `<div class="card empty-state">賽後檢討分頁渲染異常（已隔離，不影響主排位表）：${esc(err?.message || String(err))}</div>`;
+    }
+  }
+}
+
 function renderPostRaceReview() {
   const box = document.getElementById("post-race-review-container");
   if (!box) return;
@@ -1922,11 +1957,11 @@ function renderPostRaceReview() {
       const highlight = e.key === "mid" || e.key === "high" || e.key === "ultra";
       return `<tr ${highlight && hasN ? 'style="background:rgba(16,185,129,0.06);"' : ""}>
         <td><b>${esc(e.bucket)}</b></td>
-        <td>${e.count}</td>
-        <td>${hasN ? e.avg_odds.toFixed(1) : "-"}</td>
-        <td>${hasN ? `${e.pred_win_pct.toFixed(1)}%` : "-"}</td>
-        <td class="text-gold"><b>${hasN ? `${e.actual_win_pct.toFixed(1)}%` : "-"}</b></td>
-        <td class="text-pos">${hasN ? `${e.actual_place_pct.toFixed(1)}%` : "-"}</td>
+        <td>${e.count ?? 0}</td>
+        <td>${hasN ? _numFixed(e.avg_odds, 1) : "-"}</td>
+        <td>${hasN ? `${_numFixed(e.pred_win_pct, 1)}%` : "-"}</td>
+        <td class="text-gold"><b>${hasN ? `${_numFixed(e.actual_win_pct, 1)}%` : "-"}</b></td>
+        <td class="text-pos">${hasN ? `${_numFixed(e.actual_place_pct, 1)}%` : "-"}</td>
         <td class="${hasN ? roiCls : "text-muted"}">${hasN ? _signedNum(e.flat_profit, 2, "u") : "-"}</td>
         <td class="${hasN ? roiCls : "text-muted"}"><b>${hasN ? _signedNum(e.flat_roi_pct, 1, "%") : "-"}</b></td>
         <td class="${hasN && e.kelly_roi_pct !== 0 ? kCls : "text-muted"}">${hasN && e.kelly_roi_pct !== 0 ? _signedNum(e.kelly_roi_pct, 1, "%") : "-"}</td>
@@ -1940,15 +1975,16 @@ function renderPostRaceReview() {
     .map((pt) => {
       const fpCls = pt.flat_profit_cum >= 0 ? "text-pos" : "text-neg";
       const bpCls = pt.banker_flat_profit_cum >= 0 ? "text-pos" : "text-neg";
-      const kDiff = pt.kelly_bankroll - 100;
+      const kVal = Number.isFinite(Number(pt.kelly_bankroll)) ? Number(pt.kelly_bankroll) : 100;
+      const kDiff = kVal - 100;
       const kCls = kDiff >= 0 ? "text-pos" : "text-neg";
       return `<tr>
         <td><b>${esc(pt.date)}</b> ${esc(pt.venue || "")}</td>
-        <td>${pt.races_settled} 場</td>
-        <td>${pt.bets_cum} 注</td>
+        <td>${pt.races_settled ?? 0} 場</td>
+        <td>${pt.bets_cum ?? 0} 注</td>
         <td class="${fpCls}"><b>${_signedNum(pt.flat_profit_cum, 2, "u")}</b></td>
         <td class="${bpCls}">${_signedNum(pt.banker_flat_profit_cum, 2, "u")}</td>
-        <td class="${kCls}"><b>${pt.kelly_bankroll.toFixed(2)}</b> (${_signedNum(kDiff, 1, "%")})</td>
+        <td class="${kCls}"><b>${_numFixed(kVal, 2)}</b> (${_signedNum(kDiff, 1, "%")})</td>
       </tr>`;
     })
     .join("");
@@ -1992,9 +2028,9 @@ function renderPostRaceReview() {
                   `<b>${x.place}.</b> ${esc(x.horse_name)}${x.win_odds ? `<span class="text-muted">(${x.win_odds})</span>` : ""}`
               )
               .join(" / ");
-            const oddShow = bk.official_odds
-              ? `${bk.official_odds.toFixed(1)}${bk.pre_race_odds && bk.pre_race_odds !== bk.official_odds ? `<div class="text-muted" style="font-size:10px;">賽前 ${bk.pre_race_odds.toFixed(1)}</div>` : ""}`
-              : (bk.pre_race_odds ? `${bk.pre_race_odds.toFixed(1)}` : "-");
+            const oddShow = Number.isFinite(Number(bk.official_odds)) && Number(bk.official_odds) > 0
+              ? `${_numFixed(bk.official_odds, 1)}${Number.isFinite(Number(bk.pre_race_odds)) && Number(bk.pre_race_odds) !== Number(bk.official_odds) ? `<div class="text-muted" style="font-size:10px;">賽前 ${_numFixed(bk.pre_race_odds, 1)}</div>` : ""}`
+              : (Number.isFinite(Number(bk.pre_race_odds)) && Number(bk.pre_race_odds) > 0 ? `${_numFixed(bk.pre_race_odds, 1)}` : "-");
             const evShow =
               bk.ev != null
                 ? `<span class="${bk.ev >= 0 ? "text-pos" : "text-neg"}">${signedPct(bk.ev, 1)}</span>`
@@ -2026,10 +2062,10 @@ function renderPostRaceReview() {
               <td><b>R${vb.race_no}</b></td>
               <td><b>#${vb.horse_no} ${esc(vb.horse_name)}</b></td>
               <td><span class="grade-badge ${_tierGradeClass(vb.tier)}">${esc(vb.tier)}</span></td>
-              <td>${vb.eval_odds.toFixed(1)} → <b>${vb.official_odds.toFixed(1)}</b></td>
+              <td>${_numFixed(vb.eval_odds, 1)} → <b>${_numFixed(vb.official_odds, 1)}</b></td>
               <td>${pct(vb.blended_prob)}</td>
               <td class="text-pos"><b>${signedPct(vb.ev, 1)}</b></td>
-              <td>${vb.kelly_pct.toFixed(1)}%</td>
+              <td>${_numFixed(vb.kelly_pct, 1)}%</td>
               <td>第 ${vb.actual_place} 名 ${vb.won ? "🏆" : (vb.placed ? "✅" : "")}</td>
               <td class="${vb.flat_profit >= 0 ? "text-pos" : "text-neg"}"><b>${_signedNum(vb.flat_profit, 2, "u")}</b></td>
             </tr>`
@@ -2118,7 +2154,10 @@ function renderPostRaceReview() {
       </div>
     </div>
 
-    <div class="two-col">
+    <div style="margin-top:4px; margin-bottom:8px; font-size:15px; font-weight:700;">📆 逐日賽後檢討明細（點擊賽日展開／收合逐場比對）</div>
+    ${dailyCardsHtml}
+
+    <div class="two-col" style="margin-top:14px;">
       <div class="card">
         <div class="card-title">🏅 不同推薦評級實際表現（S / A / B / C）</div>
         <div class="table-wrap">
@@ -2163,8 +2202,8 @@ function renderPostRaceReview() {
                          <td><b>${l.win_losses}</b></td>
                          <td class="${l.place_losses > 0 ? "text-neg" : "text-muted"}">${l.place_losses}</td>
                          <td>${l.primary_count}</td>
-                         <td>${l.share_pct.toFixed(1)}%</td>
-                         <td class="${l.flat_loss_units > 0 ? "text-neg" : "text-muted"}">${l.flat_loss_units > 0 ? `-${l.flat_loss_units.toFixed(2)}u` : "0.00u"}</td>
+                         <td>${_numFixed(l.share_pct, 1, "0.0")}%</td>
+                         <td class="${Number(l.flat_loss_units) > 0 ? "text-neg" : "text-muted"}">${Number(l.flat_loss_units) > 0 ? `-${_numFixed(l.flat_loss_units, 2, "0.00")}u` : "0.00u"}</td>
                        </tr>`
                      )
                      .join("")}
@@ -2189,9 +2228,6 @@ function renderPostRaceReview() {
            </div>`
         : ""
     }
-
-    <div style="margin-bottom:8px; font-size:15px; font-weight:700;">📆 逐日賽後檢討明細（點擊賽日展開／收合逐場比對）</div>
-    ${dailyCardsHtml}
   `;
 }
 
