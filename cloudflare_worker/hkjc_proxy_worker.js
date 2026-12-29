@@ -29,7 +29,7 @@ function getCorsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": allowed ? origin : ALLOWED_ORIGINS[0],
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Normalize-Scratchings",
+    "Access-Control-Allow-Headers": "Content-Type, X-Normalize-Scratchings, X-Proxy-Token",
     "Access-Control-Expose-Headers":
       "X-Scratched-Hash, X-Scratched-Nos, X-Snapshot-Timestamp, X-Race-Date, X-Venue-Code, X-Proxy-Updated-At",
     "Access-Control-Max-Age": "86400",
@@ -168,7 +168,13 @@ function extractScratchingsFromGraphQL(respJson, raceNoHint) {
       if (ot !== "WIN" && ot !== "PLA") continue;
       const sellSt = String(pool.sellStatus || "").toUpperCase();
       const poolSt = String(pool.status || "").toUpperCase();
-      if (sellSt === "SELLING" || poolSt === "SELLINGSTARTED" || sellSt === "OPEN") {
+      if (
+        sellSt === "SELLING" ||
+        sellSt === "SELLINGSTARTED" ||
+        sellSt === "OPEN" ||
+        poolSt === "SELLINGSTARTED" ||
+        poolSt === "OPEN"
+      ) {
         poolIsOpen = true;
       }
       for (const node of pool.oddsNodes || []) {
@@ -226,8 +232,10 @@ function extractScratchingsFromGraphQL(respJson, raceNoHint) {
   return { raceNo, scratchedNos, scratchedHash };
 }
 
+const MAX_REQUEST_BODY_BYTES = 65536;
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const cors = getCorsHeaders(origin);
 
@@ -258,8 +266,13 @@ export default {
       });
     }
 
-    // Block cross-origin POST requests from untrusted web origins (no-Origin server calls still allowed)
-    if (origin && !isOriginAllowed(origin)) {
+    // Block cross-origin POST requests from untrusted web origins.
+    // Server-side Python clients should omit `Origin` (this Worker injects HKJC's Origin upstream),
+    // or authenticate with optional `env.PROXY_TOKEN` via `X-Proxy-Token`.
+    const configuredToken = String(env?.PROXY_TOKEN || "").trim();
+    const reqToken = String(request.headers.get("X-Proxy-Token") || "").trim();
+    const hasValidProxyToken = Boolean(configuredToken && reqToken && reqToken === configuredToken);
+    if (origin && !isOriginAllowed(origin) && !hasValidProxyToken) {
       return new Response(JSON.stringify({ error: "Origin Not Allowed" }), {
         status: 403,
         headers: { ...cors, "Content-Type": "application/json; charset=utf-8" },
@@ -268,6 +281,12 @@ export default {
 
     try {
       const bodyText = await request.text();
+      if (bodyText.length > MAX_REQUEST_BODY_BYTES) {
+        return new Response(JSON.stringify({ error: "Payload Too Large" }), {
+          status: 413,
+          headers: { ...cors, "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
       let parsed;
       try {
         parsed = JSON.parse(bodyText);
@@ -288,7 +307,7 @@ export default {
       }
 
       // 4. Forward to HKJC GraphQL with required HKJC frontend headers (bypass edge cache for live scratchings)
-      const upstream = await fetch(HKJC_GRAPHQL_ENDPOINT, {
+      const fetchInit = {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -302,7 +321,11 @@ export default {
         },
         body: bodyText,
         cf: { cacheTtl: 0, cacheEverything: false },
-      });
+      };
+      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        fetchInit.signal = AbortSignal.timeout(15000);
+      }
+      const upstream = await fetch(HKJC_GRAPHQL_ENDPOINT, fetchInit);
 
       let respBody = await upstream.text();
       const nowIso = new Date().toISOString();
