@@ -1,0 +1,3672 @@
+{
+  "schema_version": 1,
+  "race_date": "2027-01-01",
+  "venue": "沙田",
+  "venue_code": "ST",
+  "cache_key": "2027-01-01_ST_c627c09c14e5",
+  "scratched_hash": "c627c09c14e5",
+  "snapshot_timestamp": "2026-12-30T12:40:32.039244+08:00",
+  "updated_at": "2026-12-30 12:40 HKT",
+  "open_races": 0,
+  "total_races": 11,
+  "locked": false,
+  "value_picks": [],
+  "races": [
+    {
+      "race_no": 1,
+      "race_name": "白樺讓賽",
+      "post_time": "12:30",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 8,
+        "horse_name": "增旺",
+        "score": 67.9,
+        "win_prob": 0.2311,
+        "place_prob": 0.5289,
+        "fair_win_odds": 4.3,
+        "model_fair_win_odds": 4.33,
+        "margin_over_2nd": 1.8,
+        "starts_count": 6,
+        "style": "居中",
+        "effective_weight": 128,
+        "rating_change": -1,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [],
+        "gate_status": "PASS",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER",
+        "recommended_play": "可作獨贏／連贏膽",
+        "confidence_tier": "B",
+        "base_confidence_tier": "B",
+        "downgrade_conditions": [],
+        "downgrade_codes": [],
+        "downgrade_count": 0,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 1,
+          "horse_name": "鄉村樂韻"
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "果然僥倖"
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "建測精英"
+        }
+      ],
+      "banker_legs_str": "8 增旺 膽拖 1 鄉村樂韻、10 果然僥倖、11 建測精英",
+      "quinella_top": [
+        {
+          "pair": "8 增旺 + 1 鄉村樂韻",
+          "nos": [
+            8,
+            1
+          ],
+          "prob": 0.0965,
+          "fair_odds": 10.4
+        },
+        {
+          "pair": "8 增旺 + 10 果然僥倖",
+          "nos": [
+            8,
+            10
+          ],
+          "prob": 0.0386,
+          "fair_odds": 25.9
+        },
+        {
+          "pair": "8 增旺 + 11 建測精英",
+          "nos": [
+            8,
+            11
+          ],
+          "prob": 0.0363,
+          "fair_odds": 27.5
+        },
+        {
+          "pair": "8 增旺 + 6 辣得金",
+          "nos": [
+            8,
+            6
+          ],
+          "prob": 0.0344,
+          "fair_odds": 29.0
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "8 增旺 + 1 鄉村樂韻",
+          "nos": [
+            8,
+            1
+          ],
+          "prob": 0.2181,
+          "fair_odds": 4.6
+        },
+        {
+          "pair": "8 增旺 + 10 果然僥倖",
+          "nos": [
+            8,
+            10
+          ],
+          "prob": 0.1028,
+          "fair_odds": 9.7
+        },
+        {
+          "pair": "8 增旺 + 11 建測精英",
+          "nos": [
+            8,
+            11
+          ],
+          "prob": 0.0974,
+          "fair_odds": 10.3
+        },
+        {
+          "pair": "8 增旺 + 6 辣得金",
+          "nos": [
+            8,
+            6
+          ],
+          "prob": 0.093,
+          "fair_odds": 10.8
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 8,
+          "horse_name": "增旺",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.2311,
+          "place_prob": 0.5289,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "鄉村樂韻",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1948,
+          "place_prob": 0.4756,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "果然僥倖",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0753,
+          "place_prob": 0.241,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "建測精英",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0705,
+          "place_prob": 0.229,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "辣得金",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0666,
+          "place_prob": 0.2191,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "龍之尊",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.06,
+          "place_prob": 0.202,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "藍爵爺",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0525,
+          "place_prob": 0.182,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "摯友心得",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0496,
+          "place_prob": 0.174,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "千杯",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0487,
+          "place_prob": 0.1714,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "不勞而獲",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0442,
+          "place_prob": 0.1589,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "紅衣財神",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.043,
+          "place_prob": 0.1554,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "領航多財",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0267,
+          "place_prob": 0.1062,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "威威神駒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0241,
+          "place_prob": 0.0976,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "幸運二十",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.013,
+          "place_prob": 0.0591,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 2,
+      "race_name": "開源讓賽",
+      "post_time": "13:00",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 6,
+        "horse_name": "騰雲絕影",
+        "score": 67.7,
+        "win_prob": 0.2042,
+        "place_prob": 0.4833,
+        "fair_win_odds": 4.9,
+        "model_fair_win_odds": 4.9,
+        "margin_over_2nd": 0.7,
+        "starts_count": 3,
+        "style": "後上",
+        "effective_weight": 127,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "同場5匹初出新馬（未露底混戰）",
+          "防熱膽倒灶降級（符合2項：慢步速／走位受困＋新馬／混戰變數）"
+        ],
+        "gate_status": "DOWNGRADED_MULTI_RISK",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": false,
+        "recommended_action": "SKIP_RACE",
+        "recommended_play": "觸發2項熱膽降級條件｜建議輕注或跳過",
+        "confidence_tier": "SKIP",
+        "base_confidence_tier": "B",
+        "downgrade_conditions": [
+          {
+            "code": "PACE_LOCK",
+            "label": "慢步速／走位受困",
+            "detail": "偏慢步速下屬「後上」跑法，末段易受困難追"
+          },
+          {
+            "code": "CHAOS_FIELD",
+            "label": "新馬／混戰變數",
+            "detail": "同場5匹初出新馬／新馬混戰"
+          }
+        ],
+        "downgrade_codes": [
+          "PACE_LOCK",
+          "CHAOS_FIELD"
+        ],
+        "downgrade_count": 2,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 1,
+          "horse_name": "丙午傳奇"
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "美好夢想"
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "青春無敵"
+        }
+      ],
+      "banker_legs_str": "⚠️ 多項熱膽風險｜建議輕注或跳過（原參考：6 騰雲絕影）",
+      "quinella_top": [
+        {
+          "pair": "6 騰雲絕影 + 1 丙午傳奇",
+          "nos": [
+            6,
+            1
+          ],
+          "prob": 0.0826,
+          "fair_odds": 12.1
+        },
+        {
+          "pair": "6 騰雲絕影 + 13 美好夢想",
+          "nos": [
+            6,
+            13
+          ],
+          "prob": 0.0358,
+          "fair_odds": 27.9
+        },
+        {
+          "pair": "1 丙午傳奇 + 13 美好夢想",
+          "nos": [
+            1,
+            13
+          ],
+          "prob": 0.0334,
+          "fair_odds": 29.9
+        },
+        {
+          "pair": "6 騰雲絕影 + 8 青春無敵",
+          "nos": [
+            6,
+            8
+          ],
+          "prob": 0.0289,
+          "fair_odds": 34.6
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "6 騰雲絕影 + 1 丙午傳奇",
+          "nos": [
+            6,
+            1
+          ],
+          "prob": 0.191,
+          "fair_odds": 5.2
+        },
+        {
+          "pair": "6 騰雲絕影 + 13 美好夢想",
+          "nos": [
+            6,
+            13
+          ],
+          "prob": 0.0958,
+          "fair_odds": 10.4
+        },
+        {
+          "pair": "1 丙午傳奇 + 13 美好夢想",
+          "nos": [
+            1,
+            13
+          ],
+          "prob": 0.0909,
+          "fair_odds": 11.0
+        },
+        {
+          "pair": "6 騰雲絕影 + 8 青春無敵",
+          "nos": [
+            6,
+            8
+          ],
+          "prob": 0.0794,
+          "fair_odds": 12.6
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 6,
+          "horse_name": "騰雲絕影",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.2042,
+          "place_prob": 0.4833,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "丙午傳奇",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1911,
+          "place_prob": 0.4631,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "美好夢想",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0805,
+          "place_prob": 0.2492,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "青春無敵",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0641,
+          "place_prob": 0.2089,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "跨境駿馬",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0641,
+          "place_prob": 0.2089,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "共利高",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0629,
+          "place_prob": 0.2059,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "智盛人生",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0545,
+          "place_prob": 0.1841,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "錶之星晨",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0501,
+          "place_prob": 0.1721,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "千杯敬典",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0496,
+          "place_prob": 0.1708,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "烈火寶貝",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0468,
+          "place_prob": 0.1632,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "加州勇勝",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0451,
+          "place_prob": 0.1584,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "魯班傳承",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.038,
+          "place_prob": 0.1382,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "時尚歡欣",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0262,
+          "place_prob": 0.1025,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "騰龍踏雪",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0228,
+          "place_prob": 0.0913,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 3,
+      "race_name": "水泉澳讓賽",
+      "post_time": "13:30",
+      "active_field_size": 7,
+      "place_spots": 2,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 1,
+        "horse_name": "包裝戰仕",
+        "score": 78.9,
+        "win_prob": 0.5093,
+        "place_prob": 0.7488,
+        "fair_win_odds": 2.0,
+        "model_fair_win_odds": 1.96,
+        "margin_over_2nd": 14.5,
+        "starts_count": 6,
+        "style": "領放",
+        "effective_weight": 135,
+        "rating_change": 11,
+        "post_win_heavy_weight": true,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "上仗贏馬後負重磅／大幅加分",
+          "防熱膽倒灶降級（符合2項：負重／升班加磅＋慢步速／走位受困）"
+        ],
+        "gate_status": "DOWNGRADED_MULTI_RISK",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": false,
+        "recommended_action": "PQ_BANKER_ONLY",
+        "recommended_play": "觸發2項熱膽降級條件｜建議降級轉作位置Q膽",
+        "confidence_tier": "C",
+        "base_confidence_tier": "B",
+        "downgrade_conditions": [
+          {
+            "code": "WEIGHT_TAX",
+            "label": "負重／升班加磅",
+            "detail": "上仗贏馬後負重磅／加分"
+          },
+          {
+            "code": "PACE_LOCK",
+            "label": "慢步速／走位受困",
+            "detail": "步速契合度偏低（38分）"
+          }
+        ],
+        "downgrade_codes": [
+          "WEIGHT_TAX",
+          "PACE_LOCK"
+        ],
+        "downgrade_count": 2,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 7,
+          "horse_name": "千帆駒"
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "櫻花酒杯"
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "一起美麗"
+        }
+      ],
+      "banker_legs_str": "⚠️ 多項熱膽風險｜改作位置Q膽：1 包裝戰仕 位Q拖 7 千帆駒、5 櫻花酒杯、6 一起美麗",
+      "quinella_top": [
+        {
+          "pair": "1 包裝戰仕 + 7 千帆駒",
+          "nos": [
+            1,
+            7
+          ],
+          "prob": 0.1902,
+          "fair_odds": 5.3
+        },
+        {
+          "pair": "1 包裝戰仕 + 5 櫻花酒杯",
+          "nos": [
+            1,
+            5
+          ],
+          "prob": 0.1371,
+          "fair_odds": 7.3
+        },
+        {
+          "pair": "1 包裝戰仕 + 6 一起美麗",
+          "nos": [
+            1,
+            6
+          ],
+          "prob": 0.1278,
+          "fair_odds": 7.8
+        },
+        {
+          "pair": "1 包裝戰仕 + 3 超輕鬆",
+          "nos": [
+            1,
+            3
+          ],
+          "prob": 0.1256,
+          "fair_odds": 8.0
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "1 包裝戰仕 + 7 千帆駒",
+          "nos": [
+            1,
+            7
+          ],
+          "prob": 0.1902,
+          "fair_odds": 5.3
+        },
+        {
+          "pair": "1 包裝戰仕 + 5 櫻花酒杯",
+          "nos": [
+            1,
+            5
+          ],
+          "prob": 0.1371,
+          "fair_odds": 7.3
+        },
+        {
+          "pair": "1 包裝戰仕 + 6 一起美麗",
+          "nos": [
+            1,
+            6
+          ],
+          "prob": 0.1278,
+          "fair_odds": 7.8
+        },
+        {
+          "pair": "1 包裝戰仕 + 3 超輕鬆",
+          "nos": [
+            1,
+            3
+          ],
+          "prob": 0.1256,
+          "fair_odds": 8.0
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 1,
+          "horse_name": "包裝戰仕",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.5093,
+          "place_prob": 0.7488,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "千帆駒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1285,
+          "place_prob": 0.3081,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "櫻花酒杯",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0904,
+          "place_prob": 0.2291,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "一起美麗",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0838,
+          "place_prob": 0.2147,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "超輕鬆",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0822,
+          "place_prob": 0.2112,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "風再起時",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0607,
+          "place_prob": 0.1624,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "太陽勇士",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0452,
+          "place_prob": 0.1257,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 4,
+      "race_name": "種植讓賽",
+      "post_time": "14:00",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 4,
+        "horse_name": "喜豐年",
+        "score": 62.2,
+        "win_prob": 0.1346,
+        "place_prob": 0.357,
+        "fair_win_odds": 7.4,
+        "model_fair_win_odds": 7.43,
+        "margin_over_2nd": 0.4,
+        "starts_count": 6,
+        "style": "居中",
+        "effective_weight": 127,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "混戰場次（變數偏高）",
+          "防熱膽倒灶降級（符合2項：慢步速／走位受困＋新馬／混戰變數）"
+        ],
+        "gate_status": "DOWNGRADED_MULTI_RISK",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": false,
+        "recommended_action": "SKIP_RACE",
+        "recommended_play": "觸發2項熱膽降級條件｜建議輕注或跳過",
+        "confidence_tier": "SKIP",
+        "base_confidence_tier": "C",
+        "downgrade_conditions": [
+          {
+            "code": "PACE_LOCK",
+            "label": "慢步速／走位受困",
+            "detail": "偏慢步速下屬「居中」跑法，末段易受困難追"
+          },
+          {
+            "code": "CHAOS_FIELD",
+            "label": "新馬／混戰變數",
+            "detail": "混戰場次"
+          }
+        ],
+        "downgrade_codes": [
+          "PACE_LOCK",
+          "CHAOS_FIELD"
+        ],
+        "downgrade_count": 2,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 11,
+          "horse_name": "晉步贏"
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "澄心知遇"
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "捷足奔馳"
+        }
+      ],
+      "banker_legs_str": "⚠️ 多項熱膽風險｜建議輕注或跳過（原參考：4 喜豐年）",
+      "quinella_top": [
+        {
+          "pair": "4 喜豐年 + 11 晉步贏",
+          "nos": [
+            4,
+            11
+          ],
+          "prob": 0.0368,
+          "fair_odds": 27.2
+        },
+        {
+          "pair": "4 喜豐年 + 3 澄心知遇",
+          "nos": [
+            4,
+            3
+          ],
+          "prob": 0.0361,
+          "fair_odds": 27.7
+        },
+        {
+          "pair": "11 晉步贏 + 3 澄心知遇",
+          "nos": [
+            11,
+            3
+          ],
+          "prob": 0.0348,
+          "fair_odds": 28.8
+        },
+        {
+          "pair": "4 喜豐年 + 10 捷足奔馳",
+          "nos": [
+            4,
+            10
+          ],
+          "prob": 0.0292,
+          "fair_odds": 34.2
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "4 喜豐年 + 11 晉步贏",
+          "nos": [
+            4,
+            11
+          ],
+          "prob": 0.0974,
+          "fair_odds": 10.3
+        },
+        {
+          "pair": "4 喜豐年 + 3 澄心知遇",
+          "nos": [
+            4,
+            3
+          ],
+          "prob": 0.0959,
+          "fair_odds": 10.4
+        },
+        {
+          "pair": "11 晉步贏 + 3 澄心知遇",
+          "nos": [
+            11,
+            3
+          ],
+          "prob": 0.093,
+          "fair_odds": 10.8
+        },
+        {
+          "pair": "4 喜豐年 + 10 捷足奔馳",
+          "nos": [
+            4,
+            10
+          ],
+          "prob": 0.0801,
+          "fair_odds": 12.5
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 4,
+          "horse_name": "喜豐年",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1346,
+          "place_prob": 0.357,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "晉步贏",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1296,
+          "place_prob": 0.3474,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "澄心知遇",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1271,
+          "place_prob": 0.3427,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "捷足奔馳",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1022,
+          "place_prob": 0.2918,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "夢照發",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0798,
+          "place_prob": 0.2419,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "風起雲湧",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0761,
+          "place_prob": 0.2332,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "滿洛城",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0726,
+          "place_prob": 0.2248,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "浪漫老撾",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0666,
+          "place_prob": 0.2104,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "智多多寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0595,
+          "place_prob": 0.1924,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "雙贏",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0435,
+          "place_prob": 0.15,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "傲聖",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0377,
+          "place_prob": 0.1338,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "本領多好",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0275,
+          "place_prob": 0.1039,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "奪寶奇兵",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0246,
+          "place_prob": 0.0947,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "日出沙頭",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0187,
+          "place_prob": 0.0757,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 5,
+      "race_name": "花圃讓賽",
+      "post_time": "14:30",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 2,
+        "horse_name": "極速神影",
+        "score": 63.7,
+        "win_prob": 0.143,
+        "place_prob": 0.3734,
+        "fair_win_odds": 7.0,
+        "model_fair_win_odds": 6.99,
+        "margin_over_2nd": 0.3,
+        "starts_count": 5,
+        "style": "未知",
+        "effective_weight": 127,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "同場3匹初出新馬（未露底混戰）"
+        ],
+        "gate_status": "CAUTION",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER_CAUTION",
+        "recommended_play": "留意1項熱膽風險（新馬／混戰變數），宜控注",
+        "confidence_tier": "C",
+        "base_confidence_tier": "C",
+        "downgrade_conditions": [
+          {
+            "code": "CHAOS_FIELD",
+            "label": "新馬／混戰變數",
+            "detail": "同場3匹初出新馬／新馬混戰"
+          }
+        ],
+        "downgrade_codes": [
+          "CHAOS_FIELD"
+        ],
+        "downgrade_count": 1,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 14,
+          "horse_name": "佳佳友"
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "嫡愛心動"
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "威武星耀"
+        }
+      ],
+      "banker_legs_str": "2 極速神影 膽拖 14 佳佳友、6 嫡愛心動、5 威武星耀",
+      "quinella_top": [
+        {
+          "pair": "2 極速神影 + 14 佳佳友",
+          "nos": [
+            2,
+            14
+          ],
+          "prob": 0.0418,
+          "fair_odds": 23.9
+        },
+        {
+          "pair": "2 極速神影 + 6 嫡愛心動",
+          "nos": [
+            2,
+            6
+          ],
+          "prob": 0.0378,
+          "fair_odds": 26.5
+        },
+        {
+          "pair": "14 佳佳友 + 6 嫡愛心動",
+          "nos": [
+            14,
+            6
+          ],
+          "prob": 0.0367,
+          "fair_odds": 27.2
+        },
+        {
+          "pair": "2 極速神影 + 5 威武星耀",
+          "nos": [
+            2,
+            5
+          ],
+          "prob": 0.0314,
+          "fair_odds": 31.8
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "2 極速神影 + 14 佳佳友",
+          "nos": [
+            2,
+            14
+          ],
+          "prob": 0.1087,
+          "fair_odds": 9.2
+        },
+        {
+          "pair": "2 極速神影 + 6 嫡愛心動",
+          "nos": [
+            2,
+            6
+          ],
+          "prob": 0.0999,
+          "fair_odds": 10.0
+        },
+        {
+          "pair": "14 佳佳友 + 6 嫡愛心動",
+          "nos": [
+            14,
+            6
+          ],
+          "prob": 0.0976,
+          "fair_odds": 10.2
+        },
+        {
+          "pair": "2 極速神影 + 5 威武星耀",
+          "nos": [
+            2,
+            5
+          ],
+          "prob": 0.0854,
+          "fair_odds": 11.7
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 2,
+          "horse_name": "極速神影",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.143,
+          "place_prob": 0.3734,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "佳佳友",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.139,
+          "place_prob": 0.366,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "嫡愛心動",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1252,
+          "place_prob": 0.3395,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "威武星耀",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1035,
+          "place_prob": 0.2952,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "經典多寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0832,
+          "place_prob": 0.2503,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "賽馬狂熱",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0801,
+          "place_prob": 0.2431,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "金創福威",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0602,
+          "place_prob": 0.1948,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "幸運大夫",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0532,
+          "place_prob": 0.1767,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "金聖",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0513,
+          "place_prob": 0.1715,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "盛世英雄",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0385,
+          "place_prob": 0.1366,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "日出東方",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0378,
+          "place_prob": 0.1345,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "萬勝君子",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0347,
+          "place_prob": 0.1256,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "一舖掂晒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0264,
+          "place_prob": 0.1005,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "精益飛駒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0237,
+          "place_prob": 0.0923,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 6,
+      "race_name": "花園讓賽",
+      "post_time": "15:00",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 3,
+        "horse_name": "量子力奇",
+        "score": 66.9,
+        "win_prob": 0.2033,
+        "place_prob": 0.4841,
+        "fair_win_odds": 4.9,
+        "model_fair_win_odds": 4.92,
+        "margin_over_2nd": 4.0,
+        "starts_count": 6,
+        "style": "居中",
+        "effective_weight": 134,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "防熱膽倒灶降級（符合2項：負重／升班加磅＋慢步速／走位受困）"
+        ],
+        "gate_status": "DOWNGRADED_MULTI_RISK",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": false,
+        "recommended_action": "SKIP_RACE",
+        "recommended_play": "觸發2項熱膽降級條件｜建議輕注或跳過",
+        "confidence_tier": "SKIP",
+        "base_confidence_tier": "A",
+        "downgrade_conditions": [
+          {
+            "code": "WEIGHT_TAX",
+            "label": "負重／升班加磅",
+            "detail": "實負重磅 134磅（高於場均 +8磅）"
+          },
+          {
+            "code": "PACE_LOCK",
+            "label": "慢步速／走位受困",
+            "detail": "偏慢步速下屬「居中」跑法，末段易受困難追"
+          }
+        ],
+        "downgrade_codes": [
+          "WEIGHT_TAX",
+          "PACE_LOCK"
+        ],
+        "downgrade_count": 2,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 13,
+          "horse_name": "你知我寶"
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "絲王之王"
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "隨緣得勝"
+        }
+      ],
+      "banker_legs_str": "⚠️ 多項熱膽風險｜建議輕注或跳過（原參考：3 量子力奇）",
+      "quinella_top": [
+        {
+          "pair": "3 量子力奇 + 13 你知我寶",
+          "nos": [
+            3,
+            13
+          ],
+          "prob": 0.0604,
+          "fair_odds": 16.5
+        },
+        {
+          "pair": "3 量子力奇 + 2 絲王之王",
+          "nos": [
+            3,
+            2
+          ],
+          "prob": 0.0551,
+          "fair_odds": 18.1
+        },
+        {
+          "pair": "3 量子力奇 + 4 隨緣得勝",
+          "nos": [
+            3,
+            4
+          ],
+          "prob": 0.0451,
+          "fair_odds": 22.2
+        },
+        {
+          "pair": "3 量子力奇 + 6 潮州高球",
+          "nos": [
+            3,
+            6
+          ],
+          "prob": 0.0401,
+          "fair_odds": 24.9
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "3 量子力奇 + 13 你知我寶",
+          "nos": [
+            3,
+            13
+          ],
+          "prob": 0.1499,
+          "fair_odds": 6.7
+        },
+        {
+          "pair": "3 量子力奇 + 2 絲王之王",
+          "nos": [
+            3,
+            2
+          ],
+          "prob": 0.139,
+          "fair_odds": 7.2
+        },
+        {
+          "pair": "3 量子力奇 + 4 隨緣得勝",
+          "nos": [
+            3,
+            4
+          ],
+          "prob": 0.1175,
+          "fair_odds": 8.5
+        },
+        {
+          "pair": "3 量子力奇 + 6 潮州高球",
+          "nos": [
+            3,
+            6
+          ],
+          "prob": 0.1062,
+          "fair_odds": 9.4
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 3,
+          "horse_name": "量子力奇",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.2033,
+          "place_prob": 0.4841,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "你知我寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.139,
+          "place_prob": 0.375,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "絲王之王",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1264,
+          "place_prob": 0.3505,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "隨緣得勝",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1026,
+          "place_prob": 0.3008,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "潮州高球",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0907,
+          "place_prob": 0.2743,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "金鑽精靈",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0729,
+          "place_prob": 0.2322,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "福盈",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0538,
+          "place_prob": 0.1831,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "友贏威馳",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.044,
+          "place_prob": 0.1564,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "不同世界",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0428,
+          "place_prob": 0.1529,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "勁無限",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0378,
+          "place_prob": 0.1385,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "爆出美麗",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0277,
+          "place_prob": 0.1076,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "開心滿滿",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0218,
+          "place_prob": 0.0888,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "天罡北斗",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0191,
+          "place_prob": 0.0797,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "鬥志",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.018,
+          "place_prob": 0.0761,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 7,
+      "race_name": "彩園讓賽",
+      "post_time": "15:35",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 3,
+        "horse_name": "熱氣球",
+        "score": 66.3,
+        "win_prob": 0.1673,
+        "place_prob": 0.4163,
+        "fair_win_odds": 6.0,
+        "model_fair_win_odds": 5.98,
+        "margin_over_2nd": 2.9,
+        "starts_count": 6,
+        "style": "居中",
+        "effective_weight": 132,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [],
+        "gate_status": "PASS",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER",
+        "recommended_play": "可作獨贏／連贏膽",
+        "confidence_tier": "C",
+        "base_confidence_tier": "C",
+        "downgrade_conditions": [],
+        "downgrade_codes": [],
+        "downgrade_count": 0,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 12,
+          "horse_name": "好運年"
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "赤雲武士"
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "貴族精英"
+        }
+      ],
+      "banker_legs_str": "3 熱氣球 膽拖 12 好運年、8 赤雲武士、7 貴族精英",
+      "quinella_top": [
+        {
+          "pair": "3 熱氣球 + 12 好運年",
+          "nos": [
+            3,
+            12
+          ],
+          "prob": 0.0447,
+          "fair_odds": 22.4
+        },
+        {
+          "pair": "3 熱氣球 + 8 赤雲武士",
+          "nos": [
+            3,
+            8
+          ],
+          "prob": 0.0423,
+          "fair_odds": 23.6
+        },
+        {
+          "pair": "12 好運年 + 8 赤雲武士",
+          "nos": [
+            12,
+            8
+          ],
+          "prob": 0.0322,
+          "fair_odds": 31.0
+        },
+        {
+          "pair": "3 熱氣球 + 7 貴族精英",
+          "nos": [
+            3,
+            7
+          ],
+          "prob": 0.0313,
+          "fair_odds": 31.9
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "3 熱氣球 + 12 好運年",
+          "nos": [
+            3,
+            12
+          ],
+          "prob": 0.1146,
+          "fair_odds": 8.7
+        },
+        {
+          "pair": "3 熱氣球 + 8 赤雲武士",
+          "nos": [
+            3,
+            8
+          ],
+          "prob": 0.1094,
+          "fair_odds": 9.1
+        },
+        {
+          "pair": "12 好運年 + 8 赤雲武士",
+          "nos": [
+            12,
+            8
+          ],
+          "prob": 0.0875,
+          "fair_odds": 11.4
+        },
+        {
+          "pair": "3 熱氣球 + 7 貴族精英",
+          "nos": [
+            3,
+            7
+          ],
+          "prob": 0.0847,
+          "fair_odds": 11.8
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 3,
+          "horse_name": "熱氣球",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1673,
+          "place_prob": 0.4163,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "好運年",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.127,
+          "place_prob": 0.3431,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "赤雲武士",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1199,
+          "place_prob": 0.3291,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "貴族精英",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0877,
+          "place_prob": 0.2605,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "太子",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0775,
+          "place_prob": 0.237,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "愛馬心",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0732,
+          "place_prob": 0.2268,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "同心同夢",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0623,
+          "place_prob": 0.1999,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "潮流勇駒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0583,
+          "place_prob": 0.1898,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "傳承精神",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0545,
+          "place_prob": 0.1801,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "天然數字",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0515,
+          "place_prob": 0.1721,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "超拍檔",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.043,
+          "place_prob": 0.1491,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "開心孖寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0336,
+          "place_prob": 0.1223,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "彩虹七色",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0272,
+          "place_prob": 0.1033,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "開心瑰寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0171,
+          "place_prob": 0.0707,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 8,
+      "race_name": "華商會挑戰盃（讓賽）",
+      "post_time": "16:05",
+      "active_field_size": 8,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 7,
+        "horse_name": "實力股",
+        "score": 79.5,
+        "win_prob": 0.4272,
+        "place_prob": 0.8012,
+        "fair_win_odds": 2.3,
+        "model_fair_win_odds": 2.34,
+        "margin_over_2nd": 13.8,
+        "starts_count": 5,
+        "style": "跟前",
+        "effective_weight": 115,
+        "rating_change": 6,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": true,
+        "anchor_risk_flags": [],
+        "gate_status": "CAUTION",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER_CAUTION",
+        "recommended_play": "留意1項熱膽風險（負重／升班加磅），宜控注",
+        "confidence_tier": "A",
+        "base_confidence_tier": "S",
+        "downgrade_conditions": [
+          {
+            "code": "WEIGHT_TAX",
+            "label": "負重／升班加磅",
+            "detail": "評分大加 +6分"
+          }
+        ],
+        "downgrade_codes": [
+          "WEIGHT_TAX"
+        ],
+        "downgrade_count": 1,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 8,
+          "horse_name": "友瑩亮"
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "翠紅"
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "玩笑"
+        }
+      ],
+      "banker_legs_str": "7 實力股 膽拖 8 友瑩亮、1 翠紅、6 玩笑",
+      "quinella_top": [
+        {
+          "pair": "7 實力股 + 8 友瑩亮",
+          "nos": [
+            7,
+            8
+          ],
+          "prob": 0.1301,
+          "fair_odds": 7.7
+        },
+        {
+          "pair": "7 實力股 + 1 翠紅",
+          "nos": [
+            7,
+            1
+          ],
+          "prob": 0.1221,
+          "fair_odds": 8.2
+        },
+        {
+          "pair": "7 實力股 + 6 玩笑",
+          "nos": [
+            7,
+            6
+          ],
+          "prob": 0.1138,
+          "fair_odds": 8.8
+        },
+        {
+          "pair": "7 實力股 + 4 好友心得",
+          "nos": [
+            7,
+            4
+          ],
+          "prob": 0.0953,
+          "fair_odds": 10.5
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "7 實力股 + 8 友瑩亮",
+          "nos": [
+            7,
+            8
+          ],
+          "prob": 0.3005,
+          "fair_odds": 3.3
+        },
+        {
+          "pair": "7 實力股 + 1 翠紅",
+          "nos": [
+            7,
+            1
+          ],
+          "prob": 0.2859,
+          "fair_odds": 3.5
+        },
+        {
+          "pair": "7 實力股 + 6 玩笑",
+          "nos": [
+            7,
+            6
+          ],
+          "prob": 0.2704,
+          "fair_odds": 3.7
+        },
+        {
+          "pair": "7 實力股 + 4 好友心得",
+          "nos": [
+            7,
+            4
+          ],
+          "prob": 0.234,
+          "fair_odds": 4.3
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 7,
+          "horse_name": "實力股",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.4272,
+          "place_prob": 0.8012,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "友瑩亮",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1152,
+          "place_prob": 0.4072,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "翠紅",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1077,
+          "place_prob": 0.389,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "玩笑",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0999,
+          "place_prob": 0.3689,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "好友心得",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0826,
+          "place_prob": 0.322,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "首飾天空",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0737,
+          "place_prob": 0.2962,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "美麗星晨",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0627,
+          "place_prob": 0.2626,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "手機錶霸",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.031,
+          "place_prob": 0.1528,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 9,
+      "race_name": "翠榕讓賽",
+      "post_time": "16:40",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 2,
+        "horse_name": "超和平",
+        "score": 65.2,
+        "win_prob": 0.1604,
+        "place_prob": 0.4048,
+        "fair_win_odds": 6.2,
+        "model_fair_win_odds": 6.23,
+        "margin_over_2nd": 2.5,
+        "starts_count": 6,
+        "style": "領放",
+        "effective_weight": 132,
+        "rating_change": 0,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "同場4匹初出新馬（未露底混戰）",
+          "防熱膽倒灶降級（符合2項：負重／升班加磅＋新馬／混戰變數）"
+        ],
+        "gate_status": "DOWNGRADED_MULTI_RISK",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": false,
+        "recommended_action": "SKIP_RACE",
+        "recommended_play": "觸發2項熱膽降級條件｜建議輕注或跳過",
+        "confidence_tier": "SKIP",
+        "base_confidence_tier": "C",
+        "downgrade_conditions": [
+          {
+            "code": "WEIGHT_TAX",
+            "label": "負重／升班加磅",
+            "detail": "實負重磅 132磅（高於場均 +7磅）"
+          },
+          {
+            "code": "CHAOS_FIELD",
+            "label": "新馬／混戰變數",
+            "detail": "同場4匹初出新馬／新馬混戰"
+          }
+        ],
+        "downgrade_codes": [
+          "WEIGHT_TAX",
+          "CHAOS_FIELD"
+        ],
+        "downgrade_count": 2,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 11,
+          "horse_name": "綫路遠征"
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "伯樂之星"
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "嘉應領將"
+        }
+      ],
+      "banker_legs_str": "⚠️ 多項熱膽風險｜建議輕注或跳過（原參考：2 超和平）",
+      "quinella_top": [
+        {
+          "pair": "2 超和平 + 11 綫路遠征",
+          "nos": [
+            2,
+            11
+          ],
+          "prob": 0.0428,
+          "fair_odds": 23.4
+        },
+        {
+          "pair": "2 超和平 + 1 伯樂之星",
+          "nos": [
+            2,
+            1
+          ],
+          "prob": 0.0408,
+          "fair_odds": 24.5
+        },
+        {
+          "pair": "11 綫路遠征 + 1 伯樂之星",
+          "nos": [
+            11,
+            1
+          ],
+          "prob": 0.0323,
+          "fair_odds": 31.0
+        },
+        {
+          "pair": "2 超和平 + 14 嘉應領將",
+          "nos": [
+            2,
+            14
+          ],
+          "prob": 0.0292,
+          "fair_odds": 34.3
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "2 超和平 + 11 綫路遠征",
+          "nos": [
+            2,
+            11
+          ],
+          "prob": 0.1106,
+          "fair_odds": 9.0
+        },
+        {
+          "pair": "2 超和平 + 1 伯樂之星",
+          "nos": [
+            2,
+            1
+          ],
+          "prob": 0.1064,
+          "fair_odds": 9.4
+        },
+        {
+          "pair": "11 綫路遠征 + 1 伯樂之星",
+          "nos": [
+            11,
+            1
+          ],
+          "prob": 0.0877,
+          "fair_odds": 11.4
+        },
+        {
+          "pair": "2 超和平 + 14 嘉應領將",
+          "nos": [
+            2,
+            14
+          ],
+          "prob": 0.0798,
+          "fair_odds": 12.5
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 2,
+          "horse_name": "超和平",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1604,
+          "place_prob": 0.4048,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "綫路遠征",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1265,
+          "place_prob": 0.3423,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "伯樂之星",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1206,
+          "place_prob": 0.3307,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "嘉應領將",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0849,
+          "place_prob": 0.2543,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "智搏",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0817,
+          "place_prob": 0.247,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "手機錶勁",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0809,
+          "place_prob": 0.2452,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "官金騏",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0709,
+          "place_prob": 0.2213,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "綫路新星",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.065,
+          "place_prob": 0.207,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "皇家雅士",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0586,
+          "place_prob": 0.1907,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "威力心得",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0382,
+          "place_prob": 0.1358,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "綫路滿貫",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0351,
+          "place_prob": 0.1267,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "會長之寶",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0347,
+          "place_prob": 0.1258,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "多利勝駒",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0242,
+          "place_prob": 0.0939,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "幸運星球",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0182,
+          "place_prob": 0.0745,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 10,
+      "race_name": "櫻桃讓賽",
+      "post_time": "17:15",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 2,
+        "horse_name": "泰力",
+        "score": 70.3,
+        "win_prob": 0.2675,
+        "place_prob": 0.5702,
+        "fair_win_odds": 3.7,
+        "model_fair_win_odds": 3.74,
+        "margin_over_2nd": 11.0,
+        "starts_count": 6,
+        "style": "居中",
+        "effective_weight": 133,
+        "rating_change": 7,
+        "post_win_heavy_weight": true,
+        "is_safe_anchor": false,
+        "anchor_risk_flags": [
+          "上仗贏馬後負重磅／大幅加分"
+        ],
+        "gate_status": "CAUTION",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER_CAUTION",
+        "recommended_play": "留意1項熱膽風險（負重／升班加磅），宜控注",
+        "confidence_tier": "C",
+        "base_confidence_tier": "B",
+        "downgrade_conditions": [
+          {
+            "code": "WEIGHT_TAX",
+            "label": "負重／升班加磅",
+            "detail": "上仗贏馬後負重磅／加分"
+          }
+        ],
+        "downgrade_codes": [
+          "WEIGHT_TAX"
+        ],
+        "downgrade_count": 1,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 1,
+          "horse_name": "綠至尊"
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "步風影"
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "建測羣英"
+        }
+      ],
+      "banker_legs_str": "2 泰力 膽拖 1 綠至尊、7 步風影、10 建測羣英",
+      "quinella_top": [
+        {
+          "pair": "2 泰力 + 1 綠至尊",
+          "nos": [
+            2,
+            1
+          ],
+          "prob": 0.0551,
+          "fair_odds": 18.2
+        },
+        {
+          "pair": "2 泰力 + 7 步風影",
+          "nos": [
+            2,
+            7
+          ],
+          "prob": 0.0491,
+          "fair_odds": 20.4
+        },
+        {
+          "pair": "2 泰力 + 10 建測羣英",
+          "nos": [
+            2,
+            10
+          ],
+          "prob": 0.0477,
+          "fair_odds": 20.9
+        },
+        {
+          "pair": "2 泰力 + 12 健康波",
+          "nos": [
+            2,
+            12
+          ],
+          "prob": 0.0433,
+          "fair_odds": 23.1
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "2 泰力 + 1 綠至尊",
+          "nos": [
+            2,
+            1
+          ],
+          "prob": 0.1346,
+          "fair_odds": 7.4
+        },
+        {
+          "pair": "2 泰力 + 7 步風影",
+          "nos": [
+            2,
+            7
+          ],
+          "prob": 0.1218,
+          "fair_odds": 8.2
+        },
+        {
+          "pair": "2 泰力 + 10 建測羣英",
+          "nos": [
+            2,
+            10
+          ],
+          "prob": 0.119,
+          "fair_odds": 8.4
+        },
+        {
+          "pair": "2 泰力 + 12 健康波",
+          "nos": [
+            2,
+            12
+          ],
+          "prob": 0.1093,
+          "fair_odds": 9.1
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 2,
+          "horse_name": "泰力",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.2675,
+          "place_prob": 0.5702,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "綠至尊",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0941,
+          "place_prob": 0.2816,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "步風影",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0832,
+          "place_prob": 0.2564,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "建測羣英",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0808,
+          "place_prob": 0.2509,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "健康波",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0728,
+          "place_prob": 0.2316,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "至尊高速",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0643,
+          "place_prob": 0.2104,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "錶之勁勝",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0517,
+          "place_prob": 0.1773,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "浪漫鬥士",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0512,
+          "place_prob": 0.1759,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "共享富裕",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0488,
+          "place_prob": 0.1694,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "自然動力",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0457,
+          "place_prob": 0.1607,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "膨才",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0424,
+          "place_prob": 0.1513,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "日光明照",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0416,
+          "place_prob": 0.149,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 14,
+          "horse_name": "手到快來",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0357,
+          "place_prob": 0.132,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "炎龍",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0202,
+          "place_prob": 0.0833,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    },
+    {
+      "race_no": 11,
+      "race_name": "山林讓賽",
+      "post_time": "17:50",
+      "active_field_size": 14,
+      "place_spots": 3,
+      "scratched_nos": [],
+      "scratched_hash": "c627c09c14e5",
+      "needs_review": false,
+      "banker_invalidated": false,
+      "review_alert": "",
+      "legs_replaced": false,
+      "legs_replacement_note": "",
+      "live_odds_available": false,
+      "sell_status": "STOP_SELL",
+      "odds_updated_at": "",
+      "win_overround": null,
+      "win_odds": {},
+      "place_odds": {},
+      "banker": {
+        "horse_no": 14,
+        "horse_name": "閃電奇駿",
+        "score": 73.8,
+        "win_prob": 0.2556,
+        "place_prob": 0.5601,
+        "fair_win_odds": 3.9,
+        "model_fair_win_odds": 3.91,
+        "margin_over_2nd": 7.4,
+        "starts_count": 6,
+        "style": "後上",
+        "effective_weight": 115,
+        "rating_change": 1,
+        "post_win_heavy_weight": false,
+        "is_safe_anchor": true,
+        "anchor_risk_flags": [],
+        "gate_status": "CAUTION",
+        "is_overbet_no_edge": false,
+        "overbet_reasons": [],
+        "allow_win_q_banker": true,
+        "recommended_action": "WIN_Q_BANKER_CAUTION",
+        "recommended_play": "留意1項熱膽風險（慢步速／走位受困），宜控注",
+        "confidence_tier": "A",
+        "base_confidence_tier": "S",
+        "downgrade_conditions": [
+          {
+            "code": "PACE_LOCK",
+            "label": "慢步速／走位受困",
+            "detail": "偏慢步速下屬「後上」跑法，末段易受困難追"
+          }
+        ],
+        "downgrade_codes": [
+          "PACE_LOCK"
+        ],
+        "downgrade_count": 1,
+        "needs_review": false
+      },
+      "legs": [
+        {
+          "horse_no": 8,
+          "horse_name": "仁仁有餘"
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "包裝醒目"
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "包裝明將"
+        }
+      ],
+      "banker_legs_str": "14 閃電奇駿 膽拖 8 仁仁有餘、12 包裝醒目、3 包裝明將",
+      "quinella_top": [
+        {
+          "pair": "14 閃電奇駿 + 8 仁仁有餘",
+          "nos": [
+            14,
+            8
+          ],
+          "prob": 0.0702,
+          "fair_odds": 14.2
+        },
+        {
+          "pair": "14 閃電奇駿 + 12 包裝醒目",
+          "nos": [
+            14,
+            12
+          ],
+          "prob": 0.0575,
+          "fair_odds": 17.4
+        },
+        {
+          "pair": "14 閃電奇駿 + 3 包裝明將",
+          "nos": [
+            14,
+            3
+          ],
+          "prob": 0.0421,
+          "fair_odds": 23.8
+        },
+        {
+          "pair": "14 閃電奇駿 + 6 大眾福星",
+          "nos": [
+            14,
+            6
+          ],
+          "prob": 0.0413,
+          "fair_odds": 24.2
+        }
+      ],
+      "qp_top": [
+        {
+          "pair": "14 閃電奇駿 + 8 仁仁有餘",
+          "nos": [
+            14,
+            8
+          ],
+          "prob": 0.1679,
+          "fair_odds": 6.0
+        },
+        {
+          "pair": "14 閃電奇駿 + 12 包裝醒目",
+          "nos": [
+            14,
+            12
+          ],
+          "prob": 0.1422,
+          "fair_odds": 7.0
+        },
+        {
+          "pair": "14 閃電奇駿 + 3 包裝明將",
+          "nos": [
+            14,
+            3
+          ],
+          "prob": 0.1086,
+          "fair_odds": 9.2
+        },
+        {
+          "pair": "14 閃電奇駿 + 6 大眾福星",
+          "nos": [
+            14,
+            6
+          ],
+          "prob": 0.1069,
+          "fair_odds": 9.4
+        }
+      ],
+      "runners": [
+        {
+          "horse_no": 14,
+          "horse_name": "閃電奇駿",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.2556,
+          "place_prob": 0.5601,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 8,
+          "horse_name": "仁仁有餘",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1265,
+          "place_prob": 0.3539,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 12,
+          "horse_name": "包裝醒目",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.1027,
+          "place_prob": 0.3038,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 3,
+          "horse_name": "包裝明將",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0736,
+          "place_prob": 0.2363,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 6,
+          "horse_name": "大眾福星",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0722,
+          "place_prob": 0.2329,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 5,
+          "horse_name": "做好自己",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0689,
+          "place_prob": 0.2245,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 1,
+          "horse_name": "綠野飛馳",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0676,
+          "place_prob": 0.2212,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 4,
+          "horse_name": "超勁赤兔",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0615,
+          "place_prob": 0.2055,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 9,
+          "horse_name": "金滙千帥",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0489,
+          "place_prob": 0.1718,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 10,
+          "horse_name": "美麗力量",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0322,
+          "place_prob": 0.1231,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 2,
+          "horse_name": "君子愛才",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0316,
+          "place_prob": 0.1212,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 11,
+          "horse_name": "動力王",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0231,
+          "place_prob": 0.0941,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 13,
+          "horse_name": "長勝猛將",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.0184,
+          "place_prob": 0.0782,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        },
+        {
+          "horse_no": 7,
+          "horse_name": "運來煌星",
+          "scratched": false,
+          "status": "ACTIVE",
+          "win_prob": 0.017,
+          "place_prob": 0.0735,
+          "blended_win_prob_norm": null,
+          "blended_place_prob": null,
+          "live_win_odds": null,
+          "live_place_odds": null,
+          "live_ev": null,
+          "live_kelly_pct": null
+        }
+      ]
+    }
+  ]
+}

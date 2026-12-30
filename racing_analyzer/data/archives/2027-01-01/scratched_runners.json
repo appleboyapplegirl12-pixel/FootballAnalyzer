@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "race_date": "2027-01-01",
+  "venue_code": "ST",
+  "cache_key": "2027-01-01_ST_c627c09c14e5",
+  "scratched_hash": "c627c09c14e5",
+  "snapshot_timestamp": "2026-12-30T12:40:32.039244+08:00",
+  "updated_at": "2026-12-30 12:40 HKT",
+  "locked": false,
+  "total_scratched": 0,
+  "by_race": {},
+  "details_by_race": {},
+  "needs_review_races": [],
+  "legs_replaced_races": [],
+  "history": [
+    {
+      "timestamp": "2026-12-30T12:40:32.039244+08:00",
+      "updated_at": "2026-12-30 12:40 HKT",
+      "prev_scratched_hash": null,
+      "scratched_hash": "c627c09c14e5",
+      "total_scratched": 0,
+      "added_by_race": {},
+      "by_race": {},
+      "needs_review_races": [],
+      "legs_replaced_races": []
+    }
+  ]
+}

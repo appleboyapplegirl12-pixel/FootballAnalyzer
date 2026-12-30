@@ -15,7 +15,7 @@
   "model_version": "v2.2 (Weather & Track Conditions + Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
   "first_captured_at": "2026-12-27 18:40 HKT",
   "updated_at": "2026-12-27 18:45 HKT",
-  "locked": false,
+  "locked": true,
   "live_odds_available": false,
   "live_odds_open_races": 0,
   "weather_track_summary": {
@@ -62,7 +62,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 8,
         "horse_name": "銳一",
@@ -505,7 +505,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 1,
         "horse_name": "焦點",
@@ -964,7 +964,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 8,
         "horse_name": "領航多福",
@@ -1423,7 +1423,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 8,
         "horse_name": "金駒永騰",
@@ -1866,7 +1866,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 2,
         "horse_name": "鄉村威龍",
@@ -2326,7 +2326,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 2,
         "horse_name": "靖哥哥",
@@ -2769,7 +2769,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 7,
         "horse_name": "金錢遊戲",
@@ -3212,7 +3212,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 5,
         "horse_name": "何方來聲",
@@ -3655,7 +3655,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-27 18:40 HKT",
       "captured_at": "2026-12-27 18:45 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 1,
         "horse_name": "加州本事",
