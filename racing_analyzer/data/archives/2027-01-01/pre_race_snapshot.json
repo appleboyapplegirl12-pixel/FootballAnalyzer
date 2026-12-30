@@ -2,7 +2,7 @@
   "snapshot_version": 2,
   "snapshot_key": "2027-01-01_ST_c627c09c14e5",
   "scratched_hash": "c627c09c14e5",
-  "snapshot_timestamp": "2026-12-31T05:40:23.624159+08:00",
+  "snapshot_timestamp": "2026-12-31T06:05:04.121037+08:00",
   "meeting": {
     "date": "2027-01-01",
     "weekday": "星期五",
@@ -14,7 +14,7 @@
   },
   "model_version": "v2.2 (Weather & Track Conditions + Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
   "first_captured_at": "2026-12-30 12:40 HKT",
-  "updated_at": "2026-12-31 05:40 HKT",
+  "updated_at": "2026-12-31 06:05 HKT",
   "locked": false,
   "live_odds_available": false,
   "live_odds_open_races": 0,
@@ -25,7 +25,7 @@
     "wetness_level": 0,
     "wet_track_risk": false,
     "strong_wind_advisory": false,
-    "temp_c": 19.0,
+    "temp_c": 20.0,
     "rain_prob_pct": 2.0,
     "rain_24h_mm": 5.4
   },
@@ -61,7 +61,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 8,
@@ -515,7 +515,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 2,
@@ -548,7 +548,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 6,
@@ -1019,7 +1019,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 3,
@@ -1052,7 +1052,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 1,
@@ -1369,7 +1369,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 4,
@@ -1402,7 +1402,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 4,
@@ -1873,7 +1873,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 5,
@@ -1906,7 +1906,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 2,
@@ -2370,7 +2370,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 6,
@@ -2403,7 +2403,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 3,
@@ -2873,7 +2873,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 7,
@@ -2906,7 +2906,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 3,
@@ -3360,7 +3360,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 8,
@@ -3393,7 +3393,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 7,
@@ -3723,7 +3723,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 9,
@@ -3756,7 +3756,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 2,
@@ -4227,7 +4227,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 10,
@@ -4260,7 +4260,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 2,
@@ -4724,7 +4724,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     },
     {
       "race_no": 11,
@@ -4757,7 +4757,7 @@
       "live_odds_updated_at": "",
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "captured_at": "2026-12-31 05:40 HKT",
+      "captured_at": "2026-12-31 06:05 HKT",
       "locked": false,
       "banker": {
         "horse_no": 14,
@@ -5219,7 +5219,7 @@
           "odds_drop_value": null
         }
       ],
-      "pre_race_updates": 2
+      "pre_race_updates": 3
     }
   ]
 }
