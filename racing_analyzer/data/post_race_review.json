@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generated_at": "2027-01-01 05:32 HKT",
+  "generated_at": "2027-01-01 05:52 HKT",
   "config": {
     "model_weight": 0.35,
     "min_ev": 0.05,
@@ -3107,7 +3107,7 @@
       "live_odds_available": true,
       "live_odds_open_races": 11,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "updated_at": "2027-01-01 05:32 HKT",
+      "updated_at": "2027-01-01 05:52 HKT",
       "locked": false,
       "safe_anchors_count": 1,
       "value_picks_count": 2
