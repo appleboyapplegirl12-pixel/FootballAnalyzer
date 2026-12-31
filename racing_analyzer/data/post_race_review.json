@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generated_at": "2026-12-31 06:05 HKT",
+  "generated_at": "2026-12-31 12:03 HKT",
   "config": {
     "model_weight": 0.35,
     "min_ev": 0.05,
@@ -3104,12 +3104,12 @@
       "venue": "沙田",
       "venue_code": "ST",
       "races_count": 11,
-      "live_odds_available": false,
-      "live_odds_open_races": 0,
+      "live_odds_available": true,
+      "live_odds_open_races": 10,
       "first_captured_at": "2026-12-30 12:40 HKT",
-      "updated_at": "2026-12-31 06:05 HKT",
+      "updated_at": "2026-12-31 12:03 HKT",
       "locked": false,
-      "safe_anchors_count": 2,
+      "safe_anchors_count": 0,
       "value_picks_count": 0
     }
   ]
