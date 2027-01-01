@@ -15,7 +15,7 @@
   "model_version": "v2.2 (Weather & Track Conditions + Bayesian Shrinkage + Anchor Risk Guards + Discounted Harville)",
   "first_captured_at": "2026-12-30 12:40 HKT",
   "updated_at": "2027-01-01 12:03 HKT",
-  "locked": false,
+  "locked": true,
   "live_odds_available": true,
   "live_odds_open_races": 11,
   "weather_track_summary": {
@@ -4278,7 +4278,7 @@
       "value_picks_count": 1,
       "first_captured_at": "2026-12-30 12:40 HKT",
       "captured_at": "2027-01-01 12:03 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 2,
         "horse_name": "泰力",
@@ -4775,7 +4775,7 @@
       "value_picks_count": 0,
       "first_captured_at": "2026-12-30 12:40 HKT",
       "captured_at": "2027-01-01 12:03 HKT",
-      "locked": false,
+      "locked": true,
       "banker": {
         "horse_no": 14,
         "horse_name": "閃電奇駿",

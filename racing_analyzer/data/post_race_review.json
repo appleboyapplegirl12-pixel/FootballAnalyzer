@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generated_at": "2027-01-01 12:03 HKT",
+  "generated_at": "2027-01-01 21:50 HKT",
   "config": {
     "model_weight": 0.35,
     "min_ev": 0.05,
@@ -12,51 +12,51 @@
     "kelly_cap_pct": 4.0
   },
   "has_settled_reviews": true,
-  "latest_settled_date": "2026-12-29",
+  "latest_settled_date": "2027-01-01",
   "cumulative": {
-    "meetings_settled": 2,
-    "races_settled": 20,
-    "runners_settled": 253,
-    "pending_meetings_count": 1,
-    "banker_wins": 5,
-    "banker_win_rate": 0.25,
-    "banker_places": 9,
-    "banker_place_rate": 0.45,
-    "top3_winner_hits": 8,
-    "top3_winner_rate": 0.4,
-    "banker_3legs_q_hits": 2,
-    "banker_3legs_q_rate": 0.1,
-    "banker_3legs_qp_hits": 5,
-    "banker_3legs_qp_rate": 0.25,
-    "top3_q_hits": 2,
-    "top3_q_rate": 0.1,
-    "dark_horse_places": 4,
-    "dark_horse_place_rate": 0.2105,
-    "banker_flat_staked": 20.0,
-    "banker_flat_profit": -4.7,
-    "banker_flat_roi_pct": -23.5,
-    "value_bets": 16,
+    "meetings_settled": 3,
+    "races_settled": 31,
+    "runners_settled": 394,
+    "pending_meetings_count": 0,
+    "banker_wins": 6,
+    "banker_win_rate": 0.1935,
+    "banker_places": 14,
+    "banker_place_rate": 0.4516,
+    "top3_winner_hits": 13,
+    "top3_winner_rate": 0.4194,
+    "banker_3legs_q_hits": 4,
+    "banker_3legs_q_rate": 0.129,
+    "banker_3legs_qp_hits": 9,
+    "banker_3legs_qp_rate": 0.2903,
+    "top3_q_hits": 5,
+    "top3_q_rate": 0.1613,
+    "dark_horse_places": 11,
+    "dark_horse_place_rate": 0.3667,
+    "banker_flat_staked": 31.0,
+    "banker_flat_profit": -13.4,
+    "banker_flat_roi_pct": -43.23,
+    "value_bets": 17,
     "value_wins": 0,
     "value_places": 3,
     "value_win_rate": 0.0,
-    "value_place_rate": 0.1875,
-    "flat_staked": 16.0,
-    "flat_profit": -16.0,
+    "value_place_rate": 0.1765,
+    "flat_staked": 17.0,
+    "flat_profit": -17.0,
     "flat_roi_pct": -100.0,
-    "kelly_final_bankroll": 93.38,
-    "kelly_roi_pct": -6.62,
-    "kelly_max_drawdown_pct": 6.62,
-    "hot_banker_losses": 9,
-    "hot_banker_place_losses": 5,
-    "overbet_gate_blocked": 0,
+    "kelly_final_bankroll": 93.17,
+    "kelly_roi_pct": -6.83,
+    "kelly_max_drawdown_pct": 6.83,
+    "hot_banker_losses": 16,
+    "hot_banker_place_losses": 9,
+    "overbet_gate_blocked": 1,
     "calibration": {
-      "races": 19,
-      "model_logloss": 2.3661,
-      "market_logloss": 2.1513,
-      "blended_logloss": 2.2082,
-      "model_brier": 0.07005,
-      "market_brier": 0.0666,
-      "blended_brier": 0.06736
+      "races": 30,
+      "model_logloss": 2.3501,
+      "market_logloss": 2.5132,
+      "blended_logloss": 2.2787,
+      "model_brier": 0.06986,
+      "market_brier": 0.07118,
+      "blended_brier": 0.06898
     }
   },
   "tier_breakdown": [
@@ -103,37 +103,37 @@
     {
       "tier": "B",
       "label": "B 值博／較明",
-      "races": 7,
-      "banker_wins": 0,
-      "banker_win_rate": 0.0,
-      "banker_places": 4,
-      "banker_place_rate": 0.5714,
-      "q_hits": 1,
-      "q_rate": 0.1429,
-      "qp_hits": 2,
-      "qp_rate": 0.2857,
-      "banker_flat_profit": -7.0,
-      "banker_flat_roi_pct": -100.0,
-      "value_bets": 6,
+      "races": 10,
+      "banker_wins": 1,
+      "banker_win_rate": 0.1,
+      "banker_places": 7,
+      "banker_place_rate": 0.7,
+      "q_hits": 2,
+      "q_rate": 0.2,
+      "qp_hits": 5,
+      "qp_rate": 0.5,
+      "banker_flat_profit": -7.7,
+      "banker_flat_roi_pct": -77.0,
+      "value_bets": 7,
       "value_wins": 0,
-      "value_flat_profit": -6.0,
+      "value_flat_profit": -7.0,
       "value_flat_roi_pct": -100.0,
       "value_kelly_roi_pct": -100.0
     },
     {
       "tier": "C",
       "label": "C 變數參考",
-      "races": 10,
+      "races": 18,
       "banker_wins": 4,
-      "banker_win_rate": 0.4,
-      "banker_places": 4,
-      "banker_place_rate": 0.4,
-      "q_hits": 1,
-      "q_rate": 0.1,
-      "qp_hits": 2,
-      "qp_rate": 0.2,
-      "banker_flat_profit": 2.6,
-      "banker_flat_roi_pct": 26.0,
+      "banker_win_rate": 0.2222,
+      "banker_places": 6,
+      "banker_place_rate": 0.3333,
+      "q_hits": 2,
+      "q_rate": 0.1111,
+      "qp_hits": 3,
+      "qp_rate": 0.1667,
+      "banker_flat_profit": -5.4,
+      "banker_flat_roi_pct": -30.0,
       "value_bets": 9,
       "value_wins": 0,
       "value_flat_profit": -9.0,
@@ -145,33 +145,33 @@
     {
       "key": "neg",
       "bucket": "< 0%（負EV）",
-      "count": 189,
-      "avg_odds": 19.71,
-      "avg_ev_pct": -19.87,
-      "pred_win_pct": 8.9,
-      "actual_wins": 19,
-      "actual_win_pct": 10.05,
-      "actual_places": 52,
-      "actual_place_pct": 27.51,
-      "flat_profit": -41.4,
-      "flat_roi_pct": -21.9,
+      "count": 216,
+      "avg_odds": 22.12,
+      "avg_ev_pct": -19.92,
+      "pred_win_pct": 9.09,
+      "actual_wins": 21,
+      "actual_win_pct": 9.72,
+      "actual_places": 58,
+      "actual_place_pct": 26.85,
+      "flat_profit": -43.9,
+      "flat_roi_pct": -20.32,
       "kelly_profit": 0.0,
       "kelly_roi_pct": 0.0
     },
     {
       "key": "low",
       "bucket": "0% ~ +5%",
-      "count": 15,
-      "avg_odds": 38.21,
-      "avg_ev_pct": 2.23,
-      "pred_win_pct": 4.49,
+      "count": 16,
+      "avg_odds": 36.82,
+      "avg_ev_pct": 2.31,
+      "pred_win_pct": 4.52,
       "actual_wins": 0,
       "actual_win_pct": 0.0,
       "actual_places": 2,
-      "actual_place_pct": 13.33,
-      "flat_profit": -15.0,
+      "actual_place_pct": 12.5,
+      "flat_profit": -16.0,
       "flat_roi_pct": -100.0,
-      "kelly_profit": -0.44,
+      "kelly_profit": -0.48,
       "kelly_roi_pct": -100.0
     },
     {
@@ -193,72 +193,72 @@
     {
       "key": "high",
       "bucket": "+12% ~ +25%",
-      "count": 15,
-      "avg_odds": 85.59,
-      "avg_ev_pct": 15.96,
-      "pred_win_pct": 5.75,
+      "count": 18,
+      "avg_odds": 81.27,
+      "avg_ev_pct": 16.43,
+      "pred_win_pct": 5.4,
       "actual_wins": 0,
       "actual_win_pct": 0.0,
       "actual_places": 3,
-      "actual_place_pct": 20.0,
-      "flat_profit": -15.0,
+      "actual_place_pct": 16.67,
+      "flat_profit": -18.0,
       "flat_roi_pct": -100.0,
-      "kelly_profit": -3.21,
+      "kelly_profit": -3.67,
       "kelly_roi_pct": -100.0
     },
     {
       "key": "ultra",
       "bucket": "≥ +25%（高值博）",
-      "count": 22,
-      "avg_odds": 71.16,
-      "avg_ev_pct": 50.66,
-      "pred_win_pct": 3.68,
-      "actual_wins": 0,
-      "actual_win_pct": 0.0,
-      "actual_places": 0,
-      "actual_place_pct": 0.0,
-      "flat_profit": -22.0,
-      "flat_roi_pct": -100.0,
-      "kelly_profit": -6.86,
-      "kelly_roi_pct": -100.0
+      "count": 131,
+      "avg_odds": 41.58,
+      "avg_ev_pct": 2249.81,
+      "pred_win_pct": 6.51,
+      "actual_wins": 9,
+      "actual_win_pct": 6.87,
+      "actual_places": 25,
+      "actual_place_pct": 19.08,
+      "flat_profit": -31.1,
+      "flat_roi_pct": -23.74,
+      "kelly_profit": -13.03,
+      "kelly_roi_pct": -16.3
     }
   ],
   "hot_banker_loss_breakdown": [
     {
       "code": "PRICE_TRAP",
       "label": "低水陷阱（OVERBET／無值博）",
-      "win_losses": 9,
-      "place_losses": 5,
-      "primary_count": 9,
-      "share_pct": 100.0,
-      "flat_loss_units": 9.0
+      "win_losses": 11,
+      "place_losses": 6,
+      "primary_count": 11,
+      "share_pct": 68.8,
+      "flat_loss_units": 11.0
     },
     {
       "code": "PACE_LOCK",
       "label": "步速受困（慢步速／退出改步速）",
-      "win_losses": 1,
-      "place_losses": 1,
-      "primary_count": 0,
-      "share_pct": 11.1,
-      "flat_loss_units": 1.0
+      "win_losses": 3,
+      "place_losses": 2,
+      "primary_count": 2,
+      "share_pct": 18.8,
+      "flat_loss_units": 3.0
     },
     {
       "code": "WEIGHT_TAX",
       "label": "負重加磅（重磅／贏後加分／升班）",
-      "win_losses": 5,
-      "place_losses": 3,
-      "primary_count": 0,
-      "share_pct": 55.6,
-      "flat_loss_units": 5.0
+      "win_losses": 9,
+      "place_losses": 5,
+      "primary_count": 2,
+      "share_pct": 56.2,
+      "flat_loss_units": 9.0
     },
     {
       "code": "CHAOS_FIELD",
       "label": "混戰變數（多新馬／高熵／少經驗）",
-      "win_losses": 4,
-      "place_losses": 2,
-      "primary_count": 0,
-      "share_pct": 44.4,
-      "flat_loss_units": 4.0
+      "win_losses": 7,
+      "place_losses": 4,
+      "primary_count": 1,
+      "share_pct": 43.8,
+      "flat_loss_units": 7.0
     }
   ],
   "equity_curve": [
@@ -279,9 +279,1049 @@
       "banker_flat_profit_cum": -4.7,
       "kelly_bankroll": 93.38,
       "bets_cum": 16
+    },
+    {
+      "date": "2027-01-01",
+      "venue": "沙田",
+      "races_settled": 11,
+      "flat_profit_cum": -17.0,
+      "banker_flat_profit_cum": -13.4,
+      "kelly_bankroll": 93.17,
+      "bets_cum": 17
     }
   ],
   "daily_reviews": [
+    {
+      "date": "2027-01-01",
+      "weekday": "星期五",
+      "venue": "沙田",
+      "venue_code": "ST",
+      "going": "好地",
+      "first_captured_at": "2026-12-30 12:40 HKT",
+      "updated_at": "2027-01-01 12:03 HKT",
+      "odds_sources": [
+        "pre_race_live"
+      ],
+      "races_total": 11,
+      "races_settled": 11,
+      "races_pending": 0,
+      "summary": {
+        "banker_wins": 1,
+        "banker_win_rate": 0.0909,
+        "banker_places": 5,
+        "banker_place_rate": 0.4545,
+        "top3_winner_hits": 5,
+        "top3_winner_rate": 0.4545,
+        "banker_3legs_q_hits": 2,
+        "banker_3legs_q_rate": 0.1818,
+        "banker_3legs_qp_hits": 4,
+        "banker_3legs_qp_rate": 0.3636,
+        "top3_q_hits": 3,
+        "top3_q_rate": 0.2727,
+        "banker_flat_profit": -8.7,
+        "banker_flat_roi_pct": -79.09,
+        "value_bets": 1,
+        "value_wins": 0,
+        "value_places": 0,
+        "value_win_rate": 0.0,
+        "flat_profit": -1.0,
+        "flat_roi_pct": -100.0,
+        "kelly_roi_pct": -0.23,
+        "kelly_end_bankroll": 93.17,
+        "hot_banker_losses": 7,
+        "hot_banker_place_losses": 4,
+        "overbet_gate_blocked": 1
+      },
+      "tier_breakdown": [
+        {
+          "tier": "S",
+          "label": "S 穩膽精選",
+          "races": 0,
+          "banker_wins": 0,
+          "banker_win_rate": 0.0,
+          "banker_places": 0,
+          "banker_place_rate": 0.0,
+          "q_hits": 0,
+          "q_rate": 0.0,
+          "qp_hits": 0,
+          "qp_rate": 0.0,
+          "banker_flat_profit": 0.0,
+          "banker_flat_roi_pct": 0.0,
+          "value_bets": 0,
+          "value_wins": 0,
+          "value_flat_profit": 0.0,
+          "value_flat_roi_pct": 0.0,
+          "value_kelly_roi_pct": 0.0
+        },
+        {
+          "tier": "A",
+          "label": "A 穩健重心",
+          "races": 0,
+          "banker_wins": 0,
+          "banker_win_rate": 0.0,
+          "banker_places": 0,
+          "banker_place_rate": 0.0,
+          "q_hits": 0,
+          "q_rate": 0.0,
+          "qp_hits": 0,
+          "qp_rate": 0.0,
+          "banker_flat_profit": 0.0,
+          "banker_flat_roi_pct": 0.0,
+          "value_bets": 0,
+          "value_wins": 0,
+          "value_flat_profit": 0.0,
+          "value_flat_roi_pct": 0.0,
+          "value_kelly_roi_pct": 0.0
+        },
+        {
+          "tier": "B",
+          "label": "B 值博／較明",
+          "races": 3,
+          "banker_wins": 1,
+          "banker_win_rate": 0.3333,
+          "banker_places": 3,
+          "banker_place_rate": 1.0,
+          "q_hits": 1,
+          "q_rate": 0.3333,
+          "qp_hits": 3,
+          "qp_rate": 1.0,
+          "banker_flat_profit": -0.7,
+          "banker_flat_roi_pct": -23.33,
+          "value_bets": 1,
+          "value_wins": 0,
+          "value_flat_profit": -1.0,
+          "value_flat_roi_pct": -100.0,
+          "value_kelly_roi_pct": -100.0
+        },
+        {
+          "tier": "C",
+          "label": "C 變數參考",
+          "races": 8,
+          "banker_wins": 0,
+          "banker_win_rate": 0.0,
+          "banker_places": 2,
+          "banker_place_rate": 0.25,
+          "q_hits": 1,
+          "q_rate": 0.125,
+          "qp_hits": 1,
+          "qp_rate": 0.125,
+          "banker_flat_profit": -8.0,
+          "banker_flat_roi_pct": -100.0,
+          "value_bets": 0,
+          "value_wins": 0,
+          "value_flat_profit": 0.0,
+          "value_flat_roi_pct": 0.0,
+          "value_kelly_roi_pct": 0.0
+        }
+      ],
+      "hot_banker_loss_breakdown": [
+        {
+          "code": "PRICE_TRAP",
+          "label": "低水陷阱（OVERBET／無值博）",
+          "win_losses": 2,
+          "place_losses": 1,
+          "primary_count": 2,
+          "share_pct": 28.6,
+          "flat_loss_units": 2.0
+        },
+        {
+          "code": "PACE_LOCK",
+          "label": "步速受困（慢步速／退出改步速）",
+          "win_losses": 2,
+          "place_losses": 1,
+          "primary_count": 2,
+          "share_pct": 28.6,
+          "flat_loss_units": 2.0
+        },
+        {
+          "code": "WEIGHT_TAX",
+          "label": "負重加磅（重磅／贏後加分／升班）",
+          "win_losses": 4,
+          "place_losses": 2,
+          "primary_count": 2,
+          "share_pct": 57.1,
+          "flat_loss_units": 4.0
+        },
+        {
+          "code": "CHAOS_FIELD",
+          "label": "混戰變數（多新馬／高熵／少經驗）",
+          "win_losses": 3,
+          "place_losses": 2,
+          "primary_count": 1,
+          "share_pct": 42.9,
+          "flat_loss_units": 3.0
+        }
+      ],
+      "value_bets": [
+        {
+          "date": "2027-01-01",
+          "venue": "沙田",
+          "race_no": 10,
+          "horse_no": 10,
+          "horse_name": "建測羣英",
+          "tier": "B",
+          "eval_odds": 24.0,
+          "official_odds": 23.0,
+          "odds_source": "pre_race_live",
+          "model_prob": 0.0808,
+          "blended_prob": 0.0503,
+          "fair_win_odds": 12.4,
+          "ev": 0.2071,
+          "kelly_pct": 0.23,
+          "actual_place": 4,
+          "won": false,
+          "placed": false,
+          "flat_profit": -1.0,
+          "kelly_profit": -0.21
+        }
+      ],
+      "races": [
+        {
+          "race_no": 1,
+          "race_name": "白樺讓賽",
+          "post_time": "12:30",
+          "distance": 1000,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "形勢均勻",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 1,
+            "horse_name": "鄉村樂韻",
+            "win_prob": 0.3902,
+            "place_prob": 0.7983,
+            "fair_win_odds": 2.6,
+            "pre_race_odds": 1.6,
+            "official_odds": 6.4,
+            "ev": -0.3757,
+            "actual_place": 13,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "OVERBET_NO_EDGE",
+            "recommended_action": "PQ_BANKER_ONLY",
+            "downgrade_count": 0
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": true,
+            "ref_odds": 1.6,
+            "primary_cause": "PRICE_TRAP",
+            "causes": [
+              "PRICE_TRAP"
+            ],
+            "labels": [
+              "低水陷阱（OVERBET／無值博）"
+            ]
+          },
+          "legs": [
+            "#14 千杯",
+            "#8 增旺",
+            "#10 果然僥倖"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "果然僥倖",
+              "brand_no": "H252",
+              "draw": 13,
+              "win_odds": 7.5
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "增旺",
+              "brand_no": "K148",
+              "draw": 10,
+              "win_odds": 3.7
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 2,
+          "race_name": "開源讓賽",
+          "post_time": "13:00",
+          "distance": 1200,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "新馬混戰",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 1,
+            "horse_name": "丙午傳奇",
+            "win_prob": 0.3078,
+            "place_prob": 0.6543,
+            "fair_win_odds": 3.2,
+            "pre_race_odds": null,
+            "official_odds": 1.9,
+            "ev": null,
+            "actual_place": 2,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "DOWNGRADED_MULTI_RISK",
+            "recommended_action": "PQ_BANKER_ONLY",
+            "downgrade_count": 2
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": false,
+            "ref_odds": 1.9,
+            "primary_cause": "PRICE_TRAP",
+            "causes": [
+              "PRICE_TRAP",
+              "WEIGHT_TAX",
+              "CHAOS_FIELD"
+            ],
+            "labels": [
+              "低水陷阱（OVERBET／無值博）",
+              "負重加磅（重磅／贏後加分／升班）",
+              "混戰變數（多新馬／高熵／少經驗）"
+            ]
+          },
+          "legs": [
+            "#2 騰龍踏雪",
+            "#6 騰雲絕影",
+            "#13 美好夢想"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "騰雲絕影",
+              "brand_no": "L401",
+              "draw": 4,
+              "win_odds": 4.6
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "丙午傳奇",
+              "brand_no": "M046",
+              "draw": 13,
+              "win_odds": 1.9
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": true,
+            "top3_winner": true,
+            "banker_3legs_q": true,
+            "banker_3legs_qp": true,
+            "top3_q": true,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 3,
+          "race_name": "水泉澳讓賽",
+          "post_time": "13:30",
+          "distance": 1600,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "重心分明",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 1,
+            "horse_name": "包裝戰仕",
+            "win_prob": 0.5073,
+            "place_prob": 0.7468,
+            "fair_win_odds": 2.0,
+            "pre_race_odds": 999.0,
+            "official_odds": 1.3,
+            "ev": 178.2783,
+            "actual_place": 4,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "DOWNGRADED_MULTI_RISK",
+            "recommended_action": "PQ_BANKER_ONLY",
+            "downgrade_count": 2
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": true,
+            "ref_odds": 999.0,
+            "primary_cause": "PACE_LOCK",
+            "causes": [
+              "PACE_LOCK",
+              "WEIGHT_TAX"
+            ],
+            "labels": [
+              "步速受困（慢步速／退出改步速）",
+              "負重加磅（重磅／贏後加分／升班）"
+            ]
+          },
+          "legs": [
+            "#7 千帆駒",
+            "#5 櫻花酒杯",
+            "#6 一起美麗"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "櫻花酒杯",
+              "brand_no": "L230",
+              "draw": 7,
+              "win_odds": 11.0
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "千帆駒",
+              "brand_no": "L153",
+              "draw": 6,
+              "win_odds": 5.9
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": true,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": true,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 4,
+          "race_name": "種植讓賽",
+          "post_time": "14:00",
+          "distance": 2000,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "混戰場次",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 4,
+            "horse_name": "喜豐年",
+            "win_prob": 0.1335,
+            "place_prob": 0.3544,
+            "fair_win_odds": 7.5,
+            "pre_race_odds": 999.0,
+            "official_odds": 3.7,
+            "ev": 46.6794,
+            "actual_place": 3,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "DOWNGRADED_MULTI_RISK",
+            "recommended_action": "SKIP_RACE",
+            "downgrade_count": 2
+          },
+          "hot_banker_loss": null,
+          "legs": [
+            "#11 晉步贏",
+            "#3 澄心知遇",
+            "#10 捷足奔馳"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "滿洛城",
+              "brand_no": "K374",
+              "draw": 1,
+              "win_odds": 8.1
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "傲聖",
+              "brand_no": "L384",
+              "draw": 3,
+              "win_odds": 17.0
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": true,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": false
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 5,
+          "race_name": "花圃讓賽",
+          "post_time": "14:30",
+          "distance": 1000,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "新馬混戰",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 2,
+            "horse_name": "極速神影",
+            "win_prob": 0.1415,
+            "place_prob": 0.3701,
+            "fair_win_odds": 7.1,
+            "pre_race_odds": 999.0,
+            "official_odds": 6.6,
+            "ev": 49.5621,
+            "actual_place": 10,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "CAUTION",
+            "recommended_action": "WIN_Q_BANKER_CAUTION",
+            "downgrade_count": 1
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": true,
+            "ref_odds": 999.0,
+            "primary_cause": "CHAOS_FIELD",
+            "causes": [
+              "CHAOS_FIELD"
+            ],
+            "labels": [
+              "混戰變數（多新馬／高熵／少經驗）"
+            ]
+          },
+          "legs": [
+            "#14 佳佳友",
+            "#6 嫡愛心動",
+            "#5 威武星耀"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "威武星耀",
+              "brand_no": "M206",
+              "draw": 10,
+              "win_odds": 3.1
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "幸運大夫",
+              "brand_no": "L225",
+              "draw": 11,
+              "win_odds": 10.0
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 6,
+          "race_name": "花園讓賽",
+          "post_time": "15:00",
+          "distance": 1600,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "形勢均勻",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 3,
+            "horse_name": "量子力奇",
+            "win_prob": 0.2005,
+            "place_prob": 0.4787,
+            "fair_win_odds": 5.0,
+            "pre_race_odds": 999.0,
+            "official_odds": 5.6,
+            "ev": 70.6281,
+            "actual_place": 4,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "DOWNGRADED_MULTI_RISK",
+            "recommended_action": "SKIP_RACE",
+            "downgrade_count": 2
+          },
+          "hot_banker_loss": null,
+          "legs": [
+            "#13 你知我寶",
+            "#2 絲王之王",
+            "#4 隨緣得勝"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "友贏威馳",
+              "brand_no": "L172",
+              "draw": 8,
+              "win_odds": 50.0
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "你知我寶",
+              "brand_no": "L132",
+              "draw": 10,
+              "win_odds": 3.9
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 7,
+          "race_name": "彩園讓賽",
+          "post_time": "15:35",
+          "distance": 1400,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "形勢均勻",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 3,
+            "horse_name": "熱氣球",
+            "win_prob": 0.1655,
+            "place_prob": 0.4129,
+            "fair_win_odds": 6.0,
+            "pre_race_odds": 999.0,
+            "official_odds": 4.8,
+            "ev": 58.0977,
+            "actual_place": 4,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "PASS",
+            "recommended_action": "WIN_Q_BANKER",
+            "downgrade_count": 0
+          },
+          "hot_banker_loss": null,
+          "legs": [
+            "#12 好運年",
+            "#8 赤雲武士",
+            "#7 貴族精英"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "赤雲武士",
+              "brand_no": "L502",
+              "draw": 3,
+              "win_odds": 5.8
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "潮流勇駒",
+              "brand_no": "L209",
+              "draw": 1,
+              "win_odds": 14.0
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": true,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 8,
+          "race_name": "華商會挑戰盃（讓賽）",
+          "post_time": "16:05",
+          "distance": 1400,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "重心分明",
+          "tier": "B",
+          "tier_label": "B 值博／較明",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 7,
+            "horse_name": "實力股",
+            "win_prob": 0.4237,
+            "place_prob": 0.7979,
+            "fair_win_odds": 2.4,
+            "pre_race_odds": 999.0,
+            "official_odds": 2.3,
+            "ev": 148.9077,
+            "actual_place": 1,
+            "flat_profit": 1.3,
+            "is_safe_anchor": false,
+            "gate_status": "CAUTION",
+            "recommended_action": "WIN_Q_BANKER_CAUTION",
+            "downgrade_count": 1
+          },
+          "hot_banker_loss": null,
+          "legs": [
+            "#8 友瑩亮",
+            "#1 翠紅",
+            "#6 玩笑"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "實力股",
+              "brand_no": "L411",
+              "draw": 1,
+              "win_odds": 2.3
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "美麗星晨",
+              "brand_no": "K491",
+              "draw": 5,
+              "win_odds": 7.3
+            }
+          ],
+          "hits": {
+            "banker_win": true,
+            "banker_place": true,
+            "top3_winner": true,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": true,
+            "top3_q": false,
+            "dark_horse_place": false
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 9,
+          "race_name": "翠榕讓賽",
+          "post_time": "16:40",
+          "distance": 1200,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "新馬混戰",
+          "tier": "C",
+          "tier_label": "C 變數參考",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 2,
+            "horse_name": "超和平",
+            "win_prob": 0.1589,
+            "place_prob": 0.4015,
+            "fair_win_odds": 6.3,
+            "pre_race_odds": 999.0,
+            "official_odds": 6.5,
+            "ev": 55.7609,
+            "actual_place": 6,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "DOWNGRADED_MULTI_RISK",
+            "recommended_action": "SKIP_RACE",
+            "downgrade_count": 2
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": true,
+            "ref_odds": 999.0,
+            "primary_cause": "WEIGHT_TAX",
+            "causes": [
+              "WEIGHT_TAX",
+              "CHAOS_FIELD"
+            ],
+            "labels": [
+              "負重加磅（重磅／贏後加分／升班）",
+              "混戰變數（多新馬／高熵／少經驗）"
+            ]
+          },
+          "legs": [
+            "#11 綫路遠征",
+            "#1 伯樂之星",
+            "#14 嘉應領將"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "綫路新星",
+              "brand_no": "M142",
+              "draw": 2,
+              "win_odds": 7.5
+            },
+            {
+              "place": 1,
+              "horse_name": "銳一",
+              "brand_no": "J037",
+              "draw": 9,
+              "win_odds": 2.7
+            },
+            {
+              "place": 2,
+              "horse_name": "手機錶勁",
+              "brand_no": "L099",
+              "draw": 1,
+              "win_odds": 11.0
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": false,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": false,
+            "top3_q": false,
+            "dark_horse_place": true
+          },
+          "value_picks": []
+        },
+        {
+          "race_no": 10,
+          "race_name": "櫻桃讓賽",
+          "post_time": "17:15",
+          "distance": 1600,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "重心分明",
+          "tier": "B",
+          "tier_label": "B 值博／較明",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 2,
+            "horse_name": "泰力",
+            "win_prob": 0.2111,
+            "place_prob": 0.4968,
+            "fair_win_odds": 4.7,
+            "pre_race_odds": 4.5,
+            "official_odds": 3.3,
+            "ev": -0.0503,
+            "actual_place": 2,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "CAUTION",
+            "recommended_action": "WIN_Q_BANKER_CAUTION",
+            "downgrade_count": 1
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": false,
+            "ref_odds": 4.5,
+            "primary_cause": "WEIGHT_TAX",
+            "causes": [
+              "WEIGHT_TAX"
+            ],
+            "labels": [
+              "負重加磅（重磅／贏後加分／升班）"
+            ]
+          },
+          "legs": [
+            "#12 健康波",
+            "#1 綠至尊",
+            "#7 步風影"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "健康波",
+              "brand_no": "L431",
+              "draw": 8,
+              "win_odds": 5.5
+            },
+            {
+              "place": 2,
+              "horse_name": "泰力",
+              "brand_no": "L171",
+              "draw": 4,
+              "win_odds": 3.3
+            },
+            {
+              "place": 3,
+              "horse_name": "手到快來",
+              "brand_no": "L299",
+              "draw": 7,
+              "win_odds": 24.0
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": true,
+            "top3_winner": true,
+            "banker_3legs_q": true,
+            "banker_3legs_qp": true,
+            "top3_q": true,
+            "dark_horse_place": false
+          },
+          "value_picks": [
+            {
+              "date": "2027-01-01",
+              "venue": "沙田",
+              "race_no": 10,
+              "horse_no": 10,
+              "horse_name": "建測羣英",
+              "tier": "B",
+              "eval_odds": 24.0,
+              "official_odds": 23.0,
+              "odds_source": "pre_race_live",
+              "model_prob": 0.0808,
+              "blended_prob": 0.0503,
+              "fair_win_odds": 12.4,
+              "ev": 0.2071,
+              "kelly_pct": 0.23,
+              "actual_place": 4,
+              "won": false,
+              "placed": false,
+              "flat_profit": -1.0,
+              "kelly_profit": -0.21
+            }
+          ]
+        },
+        {
+          "race_no": 11,
+          "race_name": "山林讓賽",
+          "post_time": "17:50",
+          "distance": 1400,
+          "surface": "草地",
+          "going": "好地",
+          "competitiveness": "重心分明",
+          "tier": "B",
+          "tier_label": "B 值博／較明",
+          "odds_source": "pre_race_live",
+          "banker": {
+            "horse_no": 14,
+            "horse_name": "閃電奇駿",
+            "win_prob": 0.1952,
+            "place_prob": 0.4702,
+            "fair_win_odds": 5.1,
+            "pre_race_odds": 5.0,
+            "official_odds": 3.1,
+            "ev": -0.0239,
+            "actual_place": 2,
+            "flat_profit": -1.0,
+            "is_safe_anchor": false,
+            "gate_status": "CAUTION",
+            "recommended_action": "WIN_Q_BANKER_CAUTION",
+            "downgrade_count": 1
+          },
+          "hot_banker_loss": {
+            "is_hot_banker": true,
+            "missed_place": false,
+            "ref_odds": 5.0,
+            "primary_cause": "PACE_LOCK",
+            "causes": [
+              "PACE_LOCK"
+            ],
+            "labels": [
+              "步速受困（慢步速／退出改步速）"
+            ]
+          },
+          "legs": [
+            "#1 綠野飛馳",
+            "#3 包裝明將",
+            "#8 仁仁有餘"
+          ],
+          "actual_top3": [
+            {
+              "place": 1,
+              "horse_name": "大眾福星",
+              "brand_no": "K172",
+              "draw": 11,
+              "win_odds": 19.0
+            },
+            {
+              "place": 2,
+              "horse_name": "閃電奇駿",
+              "brand_no": "L362",
+              "draw": 2,
+              "win_odds": 3.1
+            },
+            {
+              "place": 3,
+              "horse_name": "綠野飛馳",
+              "brand_no": "K245",
+              "draw": 10,
+              "win_odds": 5.3
+            }
+          ],
+          "hits": {
+            "banker_win": false,
+            "banker_place": true,
+            "top3_winner": false,
+            "banker_3legs_q": false,
+            "banker_3legs_qp": true,
+            "top3_q": false,
+            "dark_horse_place": false
+          },
+          "value_picks": []
+        }
+      ]
+    },
     {
       "date": "2026-12-29",
       "weekday": "星期二",
@@ -3095,22 +4135,28 @@
       "placed": false,
       "flat_profit": -1.0,
       "kelly_profit": -0.38
-    }
-  ],
-  "pending_snapshots": [
+    },
     {
       "date": "2027-01-01",
-      "weekday": "星期五",
       "venue": "沙田",
-      "venue_code": "ST",
-      "races_count": 11,
-      "live_odds_available": true,
-      "live_odds_open_races": 11,
-      "first_captured_at": "2026-12-30 12:40 HKT",
-      "updated_at": "2027-01-01 12:03 HKT",
-      "locked": false,
-      "safe_anchors_count": 0,
-      "value_picks_count": 1
+      "race_no": 10,
+      "horse_no": 10,
+      "horse_name": "建測羣英",
+      "tier": "B",
+      "eval_odds": 24.0,
+      "official_odds": 23.0,
+      "odds_source": "pre_race_live",
+      "model_prob": 0.0808,
+      "blended_prob": 0.0503,
+      "fair_win_odds": 12.4,
+      "ev": 0.2071,
+      "kelly_pct": 0.23,
+      "actual_place": 4,
+      "won": false,
+      "placed": false,
+      "flat_profit": -1.0,
+      "kelly_profit": -0.21
     }
-  ]
+  ],
+  "pending_snapshots": []
 }

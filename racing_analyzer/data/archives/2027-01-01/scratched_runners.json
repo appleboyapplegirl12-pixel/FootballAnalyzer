@@ -6,7 +6,7 @@
   "scratched_hash": "c627c09c14e5",
   "snapshot_timestamp": "2027-01-01T12:03:12.942566+08:00",
   "updated_at": "2027-01-01 12:03 HKT",
-  "locked": false,
+  "locked": true,
   "total_scratched": 0,
   "by_race": {},
   "details_by_race": {},
