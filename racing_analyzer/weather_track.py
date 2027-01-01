@@ -379,6 +379,74 @@ def penetrometer_to_going(reading: float | None) -> str:
     return "黏至軟地"
 
 
+def is_placeholder_going(going: Any) -> bool:
+    """Return True if a going string is empty or a '待掛牌' / unknown placeholder."""
+    s = str(going or "").strip()
+    if not s or s in ("-", "---", "N/A", "未知"):
+        return True
+    return "待掛牌" in s or "未掛牌" in s
+
+
+def normalize_going_label(raw: Any, surface: str = "草地") -> str:
+    """
+    Normalize official HKJC going labels (full Chinese, shorthand like '好至快'/'好至黏',
+    or English like 'Good to Firm'/'Yielding'/'Soft') to standard HKJC Chinese labels.
+    Returns '' for placeholders ('待掛牌') or unrecognized empty values.
+    """
+    if is_placeholder_going(raw):
+        return ""
+    s = re.sub(r"\s+", " ", str(raw or "")).strip()
+    is_awt = surface == "全天候跑道"
+
+    # Canonical Chinese labels & shorthand forms (longest match first)
+    zh_pairs: tuple[tuple[str, str], ...] = (
+        ("好至快地", "好至快地"),
+        ("好至快", "好至快地"),
+        ("好至黏地", "好至黏地"),
+        ("好至黏", "好至黏地"),
+        ("黏至軟地", "黏至軟地"),
+        ("黏至軟", "黏至軟地"),
+        ("大爛地", "大爛地"),
+        ("濕慢地", "濕慢地"),
+        ("濕慢", "濕慢地"),
+        ("濕快地", "濕快地"),
+        ("濕快", "濕快地"),
+        ("正常場地", "正常場地"),
+        ("好地", "好地"),
+        ("快地", "快地"),
+        ("黏地", "黏地"),
+        ("軟地", "軟地"),
+        ("慢地", "慢地"),
+        ("封地", "封地"),
+        ("濕地", "濕地"),
+    )
+    for token, canonical in zh_pairs:
+        if token in s:
+            return canonical
+
+    # English HKJC labels
+    low = s.lower()
+    en_pairs: tuple[tuple[str, str], ...] = (
+        ("good to firm", "好至快地"),
+        ("good to yielding", "好至黏地"),
+        ("yielding to soft", "黏至軟地"),
+        ("wet slow", "濕慢地"),
+        ("wet fast", "濕快地"),
+        ("sealed", "封地"),
+        ("heavy", "大爛地"),
+        ("yielding", "黏地"),
+        ("soft", "軟地"),
+        ("firm", "快地"),
+        ("fast", "快地" if is_awt else "快地"),
+        ("slow", "慢地"),
+        ("good", "正常場地" if is_awt else "好地"),
+    )
+    for token, canonical in en_pairs:
+        if token in low:
+            return canonical
+    return ""
+
+
 def is_affected_going_label(going: str | None) -> bool:
     """Return True if an HKJC Going string indicates rain-affected / yielding / soft / wet ground."""
     g = (going or "").strip()
@@ -754,17 +822,23 @@ def parse_hkjc_track_conditions_html(html_text: str) -> dict[str, Any]:
         if 20.0 <= val <= 150.0:
             out["clegg_hammer"] = round(val, 1)
 
-    # Turf going near "草地" (non-greedy prefix so multi-char labels like '好至黏地' match in full)
-    going_pat = r"(好至快地|好至黏地|黏至軟地|好地|快地|黏地|軟地|大爛地)"
-    m_turf = re.search(rf"草地[^。；]{{0,40}}?{going_pat}", txt)
+    # Turf going near "草地" or "場地狀況" (supports full & shorthand like 好至快 / 好至黏 / 黏至軟)
+    going_pat = r"(好至快地?|好至黏地?|黏至軟地?|好地|快地|黏地|軟地|大爛地)"
+    m_turf = re.search(rf"草地[^。；]{{0,45}}?{going_pat}", txt)
+    if not m_turf:
+        m_turf = re.search(rf"(?:場地狀況|掛牌)[^。；]{{0,24}}?{going_pat}", txt)
     if m_turf:
-        out["turf_going"] = m_turf.group(1)
+        norm_turf = normalize_going_label(m_turf.group(1), surface="草地")
+        if norm_turf:
+            out["turf_going"] = norm_turf
 
     # AWT going near "全天候" or "泥地"
-    awt_pat = r"(濕慢地|濕快地|正常場地|快地|好地|慢地|封地|濕地)"
-    m_awt = re.search(rf"(?:全天候|泥地)[^。；]{{0,40}}?{awt_pat}", txt)
+    awt_pat = r"(濕慢地?|濕快地?|正常場地|快地|好地|慢地|封地|濕地)"
+    m_awt = re.search(rf"(?:全天候|泥地)[^。；]{{0,45}}?{awt_pat}", txt)
     if m_awt:
-        out["awt_going"] = m_awt.group(1)
+        norm_awt = normalize_going_label(m_awt.group(1), surface="全天候跑道")
+        if norm_awt:
+            out["awt_going"] = norm_awt
 
     # Rainfall / watering (mm)
     m_rain = re.search(r"(?:總雨量|降雨量|過去24小時雨量|雨量)[^0-9]{0,16}(\d+(?:\.\d+)?)\s*(?:毫米|mm)", txt, re.IGNORECASE)
@@ -797,8 +871,22 @@ def fetch_meeting_weather_and_track(
     # Determine dominant turf track & whether meeting has turf/AWT races
     turf_tracks = [r.get("track") for r in (races or []) if r.get("surface") != "全天候跑道" and r.get("track")]
     dominant_track = turf_tracks[0] if turf_tracks else ("AWT" if any(r.get("surface") == "全天候跑道" for r in (races or [])) else "A")
-    racecard_turf_going = next((r.get("going") for r in (races or []) if r.get("surface") != "全天候跑道" and r.get("going")), "")
-    racecard_awt_going = next((r.get("going") for r in (races or []) if r.get("surface") == "全天候跑道" and r.get("going")), "")
+    racecard_turf_going = next(
+        (
+            normalize_going_label(r.get("going"), surface="草地")
+            for r in (races or [])
+            if r.get("surface") != "全天候跑道" and not is_placeholder_going(r.get("going"))
+        ),
+        "",
+    )
+    racecard_awt_going = next(
+        (
+            normalize_going_label(r.get("going"), surface="全天候跑道")
+            for r in (races or [])
+            if r.get("surface") == "全天候跑道" and not is_placeholder_going(r.get("going"))
+        ),
+        "",
+    )
 
     hko_current: dict[str, Any] = {}
     hko_forecast: dict[str, Any] = {}
@@ -860,7 +948,7 @@ def fetch_meeting_weather_and_track(
         except Exception:
             pass
 
-        # 5. HKJC Official Track Conditions (best-effort)
+        # 5. HKJC Official Track Conditions (best-effort across all configured URLs)
         for url in HKJC_TRACK_URLS:
             try:
                 r = sess.get(url, headers=HEADERS, timeout=10)
@@ -868,9 +956,13 @@ def fetch_meeting_weather_and_track(
                     r.encoding = "utf-8"
                     parsed = parse_hkjc_track_conditions_html(r.text)
                     if parsed:
-                        hkjc_readings.update(parsed)
-                        sources_ok.append("馬會場地報告")
-                        break
+                        for k, v in parsed.items():
+                            if v is not None and v != "":
+                                hkjc_readings.setdefault(k, v)
+                        if "馬會場地報告" not in sources_ok:
+                            sources_ok.append("馬會場地報告")
+                        if hkjc_readings.get("turf_going") and hkjc_readings.get("penetrometer") is not None:
+                            break
             except Exception:
                 continue
 
@@ -926,8 +1018,12 @@ def compile_weather_track_summary(
     om = open_meteo or {}
     hkjc = hkjc_readings or {}
 
-    turf_going_raw = racecard_turf_going or hkjc.get("turf_going") or ""
-    awt_going_raw = racecard_awt_going or hkjc.get("awt_going") or ""
+    rc_turf = normalize_going_label(racecard_turf_going, surface="草地")
+    rc_awt = normalize_going_label(racecard_awt_going, surface="全天候跑道")
+    hkjc_turf = normalize_going_label(hkjc.get("turf_going"), surface="草地")
+    hkjc_awt = normalize_going_label(hkjc.get("awt_going"), surface="全天候跑道")
+    turf_going_raw = rc_turf or hkjc_turf or ""
+    awt_going_raw = rc_awt or hkjc_awt or ""
 
     rain_prob = om.get("rain_prob_max_pct")
     if rain_prob is None:
@@ -1022,6 +1118,93 @@ def compile_weather_track_summary(
             "wind_advisory": strong_wind_note,
         },
     }
+
+
+def apply_live_going_to_weather_track(
+    weather_track_payload: dict[str, Any],
+    turf_going: str = "",
+    awt_going: str = "",
+    penetrometer: float | None = None,
+    clegg_hammer: float | None = None,
+    going_source: str = "馬會掛牌",
+) -> tuple[dict[str, Any], bool]:
+    """
+    Overlay newly published live HKJC turf/AWT going (and optional penetrometer/Clegg readings)
+    onto an existing `weather_track_payload`, upgrading placeholders ('待掛牌') or mid-meeting
+    going changes (e.g. 好地 -> 黏地) without re-fetching HKO/Open-Meteo forecasts.
+
+    Returns `(updated_payload, changed)`.
+    """
+    if not isinstance(weather_track_payload, dict):
+        return weather_track_payload, False
+
+    out = json.loads(json.dumps(weather_track_payload, ensure_ascii=False))
+    w_info = out.setdefault("weather", {})
+    t_info = out.setdefault("track", {})
+
+    old_turf = str(t_info.get("turf_going") or "")
+    old_awt = str(t_info.get("awt_going") or "")
+    old_pen = t_info.get("penetrometer")
+    old_clg = t_info.get("clegg_hammer")
+
+    norm_turf = normalize_going_label(turf_going, surface="草地")
+    norm_awt = normalize_going_label(awt_going, surface="全天候跑道")
+    eff_pen = penetrometer if penetrometer is not None else old_pen
+    eff_clg = clegg_hammer if clegg_hammer is not None else old_clg
+
+    changed = False
+    wet_track_risk = bool(w_info.get("wet_track_risk", w_info.get("has_rain_or_storm_warning")))
+    rain_prob = w_info.get("rain_prob_pct")
+    rain_window_mm = w_info.get("rain_window_mm")
+    rain_24h_mm = w_info.get("rain_24h_mm")
+
+    if norm_turf or (eff_pen is not None and eff_pen != old_pen):
+        turf_raw = norm_turf or ("" if is_placeholder_going(old_turf) else old_turf)
+        turf_state = classify_going_condition(
+            turf_raw,
+            surface="草地",
+            penetrometer=eff_pen,
+            rain_prob_pct=rain_prob,
+            rain_mm_window=rain_window_mm,
+            rain_mm_24h=rain_24h_mm,
+            has_rain_warning=wet_track_risk,
+        )
+        if turf_state["going_label"] != old_turf or eff_pen != old_pen:
+            changed = True
+        t_info["turf_going"] = turf_state["going_label"]
+        t_info["turf_going_source"] = going_source if norm_turf else turf_state["going_source"]
+        t_info["turf_wetness_level"] = turf_state["wetness_level"]
+        t_info["turf_tone"] = turf_state["tone"]
+        t_info["penetrometer"] = eff_pen
+        t_info["rain_alert"] = turf_state["weather_rain_alert"]
+
+    if norm_awt or (eff_clg is not None and eff_clg != old_clg):
+        awt_raw = norm_awt or ("" if is_placeholder_going(old_awt) else old_awt)
+        awt_state = classify_going_condition(
+            awt_raw,
+            surface="全天候跑道",
+            clegg_hammer=eff_clg,
+            rain_prob_pct=rain_prob,
+            rain_mm_window=rain_window_mm,
+            rain_mm_24h=rain_24h_mm,
+            has_rain_warning=wet_track_risk,
+        )
+        if awt_state["going_label"] != old_awt or eff_clg != old_clg:
+            changed = True
+        t_info["awt_going"] = awt_state["going_label"]
+        t_info["awt_wetness_level"] = awt_state["wetness_level"]
+        t_info["clegg_hammer"] = eff_clg
+        t_info["has_awt_races"] = True
+
+    if changed:
+        now_hkt = datetime.now(HKT).strftime("%Y-%m-%d %H:%M HKT")
+        out["updated_at"] = now_hkt
+        t_info["going_updated_at"] = now_hkt
+        sources = list(out.get("sources") or [])
+        if going_source and going_source not in sources:
+            sources.append(going_source)
+        out["sources"] = sources
+    return out, changed
 
 
 def save_weather_track_cache(payload: dict[str, Any]) -> None:

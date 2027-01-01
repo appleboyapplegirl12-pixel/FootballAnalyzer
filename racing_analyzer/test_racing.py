@@ -2234,6 +2234,810 @@ console.log(JSON.stringify({{
             self.assertTrue(json.loads((d2_dir / "latest_odds_snapshot.json").read_text(encoding="utf-8"))["locked"])
             self.assertTrue(json.loads((d2_dir / "scratched_runners.json").read_text(encoding="utf-8"))["locked"])
 
+    def test_race_day_auto_probe_and_pre_race_window(self) -> None:
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+        from datetime import datetime
+        from unittest.mock import patch
+        from data_fetcher import (
+            HKT,
+            evaluate_pre_race_window,
+            probe_race_day_via_graphql,
+            probe_today_race_day,
+        )
+
+        # 1. Pre-race window evaluation: [post_time - 35m, post_time + 5m]
+        races_sched = [
+            {"race_no": 1, "post_time": "12:30"},
+            {"race_no": 2, "post_time": "13:00"},
+        ]
+        # 11:50 HKT -> T-40m before R1 (outside window)
+        w_before = evaluate_pre_race_window(races_sched, "2027-01-01", now_hkt=datetime(2027, 1, 1, 11, 50, tzinfo=HKT))
+        self.assertFalse(w_before["window_active"])
+        self.assertEqual(w_before["in_window_races"], [])
+        self.assertEqual(w_before["next_race_no"], 1)
+
+        # 11:55 HKT -> T-35m before R1 (inclusive start of window)
+        w_start = evaluate_pre_race_window(races_sched, "2027-01-01", now_hkt=datetime(2027, 1, 1, 11, 55, tzinfo=HKT))
+        self.assertTrue(w_start["window_active"])
+        self.assertEqual(w_start["in_window_races"], [1])
+
+        # 12:33 HKT -> R1 is +3m (late-gate grace inside window), R2 is T-27m (inside window)
+        w_late_gate = evaluate_pre_race_window(races_sched, "2027-01-01", now_hkt=datetime(2027, 1, 1, 12, 33, tzinfo=HKT))
+        self.assertTrue(w_late_gate["window_active"])
+        self.assertEqual(w_late_gate["in_window_races"], [1, 2])
+
+        # 13:06 HKT -> R2 is +6m (past +5m grace cap -> outside window)
+        w_after = evaluate_pre_race_window(races_sched, "2027-01-01", now_hkt=datetime(2027, 1, 1, 13, 6, tzinfo=HKT))
+        self.assertFalse(w_after["window_active"])
+        self.assertEqual(w_after["in_window_races"], [])
+
+        # 2. Non-race day probe -> is_race_day=False, does NOT write racecard.json
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rc_path = Path(tmpdir) / "racecard.json"
+            future_rc = {
+                "ok": True,
+                "meeting": {"date": "2027-01-01", "venue": "沙田", "venue_code": "ST"},
+                "races": [{"race_no": 1, "post_time": "12:30", "runners": [{"horse_no": 1}]}],
+            }
+            with patch("data_fetcher.fetch_upcoming_meeting", return_value=future_rc):
+                probe_off = probe_today_race_day(
+                    target_date="2026-12-31",
+                    now_hkt=datetime(2026, 12, 31, 12, 0, tzinfo=HKT),
+                    sync_racecard=True,
+                    graphql_transport=lambda payload: {"data": {"raceMeetings": []}},
+                    racecard_path=rc_path,
+                )
+            self.assertFalse(probe_off["is_race_day"])
+            self.assertEqual(probe_off["next_meeting_date"], "2027-01-01")
+            self.assertFalse(probe_off["racecard_synced"])
+            self.assertFalse(rc_path.exists())
+
+            # 3. Holiday race day (e.g. Friday 2027-01-01 元旦賽) detected via RaceCard -> syncs racecard.json
+            with patch("data_fetcher.fetch_upcoming_meeting", return_value=future_rc):
+                probe_holiday = probe_today_race_day(
+                    target_date="2027-01-01",
+                    now_hkt=datetime(2027, 1, 1, 12, 10, tzinfo=HKT),
+                    sync_racecard=True,
+                    racecard_path=rc_path,
+                )
+            self.assertTrue(probe_holiday["is_race_day"])
+            self.assertTrue(probe_holiday["racecard_synced"])
+            self.assertTrue(probe_holiday["window_active"])
+            self.assertEqual(probe_holiday["in_window_races"], [1])
+            self.assertEqual(probe_holiday["source"], "racecard")
+            self.assertTrue(rc_path.exists())
+
+            # 4. GraphQL/Worker fallback when RaceCard.aspx fails
+            def _mock_gql(payload: dict[str, object]) -> dict[str, object]:
+                return {
+                    "data": {
+                        "raceMeetings": [
+                            {
+                                "id": "M1",
+                                "date": "2027-01-01",
+                                "venueCode": "ST",
+                                "status": "DEFINED",
+                                "races": [
+                                    {"no": 1, "postTime": "2027-01-01T12:30:00+08:00", "status": "DEFINED"},
+                                    {"no": 2, "postTime": "2027-01-01T13:00:00+08:00", "status": "DEFINED"},
+                                ],
+                            }
+                        ]
+                    }
+                }
+
+            gql_only = probe_race_day_via_graphql("2027-01-01", transport=_mock_gql)
+            self.assertTrue(gql_only["is_race_day"])
+            self.assertEqual(gql_only["races"][0]["post_time"], "12:30")
+
+            # Live HKJC sp4e_racing_pmPool format: MTG_20270101_0001WIN1 + START_SELL
+            def _mock_pmpool(payload: dict[str, object]) -> dict[str, object]:
+                return {
+                    "data": {
+                        "raceMeetings": [
+                            {
+                                "pmPools": [
+                                    {
+                                        "id": "MTG_20270101_0001WIN1",
+                                        "status": "START_SELL",
+                                        "sellStatus": "START_SELL",
+                                        "oddsType": "WIN",
+                                        "leg": {"number": 1, "races": [1]},
+                                        "oddsNodes": [{"combString": "01", "oddsValue": "3.6"}],
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+
+            gql_pm_match = probe_race_day_via_graphql("2027-01-01", transport=_mock_pmpool)
+            self.assertTrue(gql_pm_match["is_race_day"])
+            self.assertEqual(gql_pm_match["date"], "2027-01-01")
+            gql_pm_off = probe_race_day_via_graphql("2026-12-31", transport=_mock_pmpool)
+            self.assertFalse(gql_pm_off["is_race_day"])
+            self.assertEqual(gql_pm_off["next_meeting_date"], "2027-01-01")
+
+            rc_path2 = Path(tmpdir) / "racecard2.json"
+            with patch("data_fetcher.fetch_upcoming_meeting", side_effect=RuntimeError("network down")):
+                probe_fb = probe_today_race_day(
+                    target_date="2027-01-01",
+                    now_hkt=datetime(2027, 1, 1, 12, 32, tzinfo=HKT),
+                    sync_racecard=True,
+                    graphql_transport=_mock_gql,
+                    racecard_path=rc_path2,
+                )
+            self.assertTrue(probe_fb["is_race_day"])
+            self.assertEqual(probe_fb["source"], "graphql_proxy")
+            self.assertTrue(probe_fb["window_active"])
+            self.assertEqual(probe_fb["in_window_races"], [1, 2])
+
+        # 5. Cloudflare Worker exposes X-Race-Day-Found, X-Race-Count & X-Pool-Meeting-Date
+        node_bin = shutil.which("node")
+        worker_file = BASE_DIR.parent / "cloudflare_worker" / "hkjc_proxy_worker.js"
+        if node_bin and worker_file.exists():
+            js_script = f"""
+import worker from {json.dumps(worker_file.as_uri())};
+globalThis.fetch = async () => new Response(JSON.stringify({{
+  data: {{ raceMeetings: [{{ pmPools: [{{ id: "MTG_20270101_0001WIN1", status: "START_SELL", sellStatus: "START_SELL", oddsType: "WIN", oddsNodes: [{{ combString: "01", oddsValue: "3.6" }}] }}] }}] }}
+}}), {{ status: 200, headers: {{ "Content-Type": "application/json" }} }});
+const respMatch = await worker.fetch(new Request("https://proxy.test/", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    variables: {{ date: "2027-01-01", venueCode: "ST", raceNo: 1 }},
+    query: "query sp4e_racing_pmPool($date: String) {{ raceMeetings(date: $date) {{ pmPools {{ id }} }} }}"
+  }})
+}}), {{}});
+const respOff = await worker.fetch(new Request("https://proxy.test/", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    variables: {{ date: "2026-12-31", venueCode: "ST", raceNo: 1 }},
+    query: "query sp4e_racing_pmPool($date: String) {{ raceMeetings(date: $date) {{ pmPools {{ id }} }} }}"
+  }})
+}}), {{}});
+console.log(JSON.stringify({{
+  status: respMatch.status,
+  foundMatch: respMatch.headers.get("X-Race-Day-Found"),
+  foundOff: respOff.headers.get("X-Race-Day-Found"),
+  poolDate: respMatch.headers.get("X-Pool-Meeting-Date")
+}}));
+"""
+            proc = subprocess.run([node_bin, "--input-type=module", "-e", js_script], capture_output=True, text=True, check=True)
+            out = json.loads(proc.stdout.strip())
+            self.assertEqual(out["status"], 200)
+            self.assertEqual(out["foundMatch"], "1")
+            self.assertEqual(out["foundOff"], "0")
+            self.assertEqual(out["poolDate"], "2027-01-01")
+
+    def test_dynamic_pool_locking_late_gate_tolerance_and_odds_history(self) -> None:
+        import tempfile
+        from datetime import datetime, timedelta
+        from post_race_review import HKT, evaluate_race_lock_state, load_all_prediction_snapshots, save_prediction_snapshot
+
+        rc = _build_synthetic_racecard_fixture()
+        rr = _build_synthetic_recent_results_fixture()
+        m_date = rc["meeting"]["date"]
+        r1_post_str = rc["races"][0]["post_time"]  # "18:40"
+        r1_h, r1_m = (int(x) for x in r1_post_str.split(":"))
+        r1_post_dt = datetime.strptime(m_date, "%Y-%m-%d").replace(hour=r1_h, minute=r1_m, tzinfo=HKT)
+
+        def _make_odds_payload(h1_win: float, sell_status: str = "SELLING", pool_status: str = "SELLINGSTARTED", upd: str = "") -> dict[str, object]:
+            by_race = {}
+            for r in rc["races"]:
+                rno = int(r["race_no"])
+                win_map = {}
+                pla_map = {}
+                for idx, h in enumerate(r["runners"]):
+                    hno = int(h["horse_no"])
+                    w = h1_win if (rno == 1 and idx == 0) else round(3.0 + idx * 1.8, 1)
+                    win_map[hno] = w
+                    pla_map[hno] = round(max(1.2, 1.0 + (w - 1.0) * 0.3), 1)
+                by_race[rno] = {
+                    "race_no": rno,
+                    "available": sell_status not in ("STOP_SELL", "CLOSED"),
+                    "sell_status": sell_status,
+                    "pool_status": pool_status,
+                    "updated_at": upd,
+                    "win_odds": win_map if sell_status not in ("STOP_SELL", "CLOSED") else {},
+                    "place_odds": pla_map if sell_status not in ("STOP_SELL", "CLOSED") else {},
+                    "hot_favs": [int(r["runners"][0]["horse_no"])],
+                    "odds_drops": {},
+                    "scratched_nos": [],
+                }
+            return {
+                "ok": True,
+                "date": m_date,
+                "venue_code": rc["meeting"]["venue_code"],
+                "open_races": len(by_race) if sell_status not in ("STOP_SELL", "CLOSED") else 0,
+                "by_race": by_race,
+                "fetched_at": upd,
+            }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            snap_dir = Path(tmpdir)
+
+            # 1. Early odds capture at T-120m (horse #1 @ 3.2)
+            an_early = enrich_meeting_with_live_odds(
+                analyze_full_meeting(rc, rr),
+                _make_odds_payload(3.2, upd=f"{m_date} 16:40 HKT"),
+            )
+            res1 = save_prediction_snapshot(an_early, recent_results=[], snapshots_dir=snap_dir, now_hkt=r1_post_dt - timedelta(hours=2))
+            self.assertTrue(res1["saved"])
+            snap1 = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+            r1_s1 = snap1["races"][0]
+            self.assertEqual(r1_s1["early_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(r1_s1["last_pre_race_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(len(r1_s1["odds_snapshots"]), 1)
+
+            # 2. Pre-race odds move at T-20m (horse #1 drops to 2.5) -> early_odds stays 3.2!
+            an_mid = enrich_meeting_with_live_odds(
+                analyze_full_meeting(rc, rr),
+                _make_odds_payload(2.5, upd=f"{m_date} 18:20 HKT"),
+            )
+            res2 = save_prediction_snapshot(an_mid, recent_results=[], snapshots_dir=snap_dir, now_hkt=r1_post_dt - timedelta(minutes=20))
+            self.assertTrue(res2["saved"])
+            snap2 = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+            r1_s2 = snap2["races"][0]
+            self.assertEqual(r1_s2["early_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(r1_s2["last_pre_race_odds"]["win_odds"]["1"], 2.5)
+            self.assertEqual(len(r1_s2["odds_snapshots"]), 2)
+
+            # 3. Late gate loading at post_time + 3m while HKJC pool is STILL START_SELL (horse #1 @ 2.1)
+            # Must NOT dead-lock on scheduled post_time!
+            an_late = enrich_meeting_with_live_odds(
+                analyze_full_meeting(rc, rr),
+                _make_odds_payload(2.1, sell_status="START_SELL", pool_status="START_SELL", upd=f"{m_date} 18:43 HKT"),
+            )
+            res3 = save_prediction_snapshot(an_late, recent_results=[], snapshots_dir=snap_dir, now_hkt=r1_post_dt + timedelta(minutes=3))
+            self.assertTrue(res3["saved"])
+            snap3 = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+            r1_s3 = snap3["races"][0]
+            self.assertFalse(r1_s3["locked"])
+            self.assertEqual(r1_s3["lock_reason"], "late_gate_open_pool")
+            self.assertEqual(r1_s3["early_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(r1_s3["last_pre_race_odds"]["win_odds"]["1"], 2.1)
+            self.assertEqual(len(r1_s3["odds_snapshots"]), 3)
+            self.assertLess(r1_s3["last_pre_race_odds"]["minutes_to_post"], 0.0)
+
+            # 4. No-odds run before pool closes must NEVER downgrade live odds or early/last history
+            an_no_odds = analyze_full_meeting(rc, rr)
+            res_nod = save_prediction_snapshot(an_no_odds, recent_results=[], snapshots_dir=snap_dir, now_hkt=r1_post_dt - timedelta(minutes=5))
+            self.assertFalse(res_nod["saved"])
+            snap_nod = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+            self.assertEqual(snap_nod["races"][0]["early_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(snap_nod["races"][0]["last_pre_race_odds"]["win_odds"]["1"], 2.1)
+
+            # 5. Pool closes (STOP_SELL) at post_time + 4m -> IMMEDIATELY locks & preserves 2.1 last_pre_race_odds!
+            an_closed = enrich_meeting_with_live_odds(
+                analyze_full_meeting(rc, rr),
+                _make_odds_payload(1.5, sell_status="STOP_SELL", pool_status="CLOSED", upd=f"{m_date} 18:44 HKT"),
+            )
+            res4 = save_prediction_snapshot(an_closed, recent_results=[], snapshots_dir=snap_dir, now_hkt=r1_post_dt + timedelta(minutes=4))
+            self.assertTrue(res4["saved"])
+            snap4 = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+            r1_s4 = snap4["races"][0]
+            self.assertTrue(r1_s4["locked"])
+            self.assertEqual(r1_s4["lock_reason"], "pool_closed")
+            self.assertEqual(r1_s4["early_odds"]["win_odds"]["1"], 3.2)
+            self.assertEqual(r1_s4["last_pre_race_odds"]["win_odds"]["1"], 2.1)
+            self.assertEqual(len(r1_s4["odds_snapshots"]), 3)
+
+            # 6. Direct check: official_result overrides SELLING; grace exceeded (> +5m) locks stale SELLING
+            lk_res, reason_res = evaluate_race_lock_state(
+                1, m_date, r1_post_str, r1_post_dt - timedelta(minutes=1), settled_rnos={1},
+                new_r={"sell_status": "SELLING", "pool_status": "SELLINGSTARTED", "live_odds_available": True},
+            )
+            self.assertTrue(lk_res)
+            self.assertEqual(reason_res, "official_result")
+
+            lk_grace, reason_grace = evaluate_race_lock_state(
+                1, m_date, r1_post_str, r1_post_dt + timedelta(minutes=6), settled_rnos=set(),
+                new_r={"sell_status": "SELLING", "pool_status": "SELLINGSTARTED", "live_odds_available": True},
+            )
+            self.assertTrue(lk_grace)
+            self.assertEqual(reason_grace, "post_time_grace_exceeded")
+
+    def test_pre_race_odds_poll_and_workflow_concurrency_guards(self) -> None:
+        import tempfile
+        from datetime import datetime
+        from unittest.mock import patch
+        from build_static_site import run_pre_race_odds_poll
+        from post_race_review import HKT
+
+        rc = _build_synthetic_racecard_fixture()
+        rr = _build_synthetic_recent_results_fixture()
+        m_date = rc["meeting"]["date"]
+        r1_post_str = rc["races"][0]["post_time"]  # "18:40"
+        r1_h, r1_m = (int(x) for x in r1_post_str.split(":"))
+        t_cycle1 = datetime.strptime(m_date, "%Y-%m-%d").replace(hour=r1_h, minute=r1_m, tzinfo=HKT)
+        t_cycle2 = t_cycle1.replace(minute=r1_m + 2)
+
+        class _FakeOddsClient:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def fetch_meeting_odds(self, date_str: str, venue_code: str, race_numbers: list[int]) -> dict[str, object]:
+                self.calls += 1
+                is_closed = self.calls >= 2
+                by_race = {}
+                for r in rc["races"]:
+                    rno = int(r["race_no"])
+                    win_map = {int(h["horse_no"]): round(2.5 + i * 1.5, 1) for i, h in enumerate(r["runners"])}
+                    pla_map = {k: round(1.0 + (v - 1.0) * 0.3, 1) for k, v in win_map.items()}
+                    by_race[rno] = {
+                        "race_no": rno,
+                        "available": not is_closed,
+                        "sell_status": "STOP_SELL" if is_closed else "SELLING",
+                        "pool_status": "CLOSED" if is_closed else "SELLINGSTARTED",
+                        "updated_at": f"{m_date} 18:4{self.calls} HKT",
+                        "win_odds": {} if is_closed else win_map,
+                        "place_odds": {} if is_closed else pla_map,
+                        "hot_favs": [1],
+                        "odds_drops": {},
+                        "scratched_nos": [],
+                    }
+                return {
+                    "ok": True,
+                    "date": date_str,
+                    "venue_code": venue_code,
+                    "open_races": 0 if is_closed else len(by_race),
+                    "total_races_queried": len(race_numbers),
+                    "by_race": by_race,
+                    "fetched_at": f"{m_date} 18:4{self.calls} HKT",
+                }
+
+        times = iter([t_cycle1, t_cycle2, t_cycle2])
+        fake_cli = _FakeOddsClient()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            out_dir = root / "dist"
+            snap_dir = root / "snapshots"
+            with (
+                patch("build_static_site.load_racecard", return_value=rc),
+                patch("build_static_site.load_recent_results", return_value=rr),
+                patch("build_static_site.load_weather_track_cache", return_value=None),
+                patch("build_static_site.fetch_meeting_weather_and_track", side_effect=RuntimeError("offline test")),
+                patch("build_static_site.save_weather_track_cache", return_value=None),
+                patch("build_static_site.load_live_odds_cache", return_value=None),
+                patch("build_static_site.save_live_odds_cache", return_value=None),
+                patch("build_static_site.build_and_save_post_race_review", return_value={"cumulative": {}}),
+            ):
+                poll_res = run_pre_race_odds_poll(
+                    output_dir=out_dir,
+                    poll_cycles=4,
+                    poll_interval_sec=1,
+                    pre_window_minutes=35,
+                    post_grace_minutes=5,
+                    snapshots_only=True,
+                    snapshots_dir=snap_dir,
+                    odds_client=fake_cli,
+                    going_fetcher=lambda *a, **kw: {},
+                    sleep_fn=lambda _: None,
+                    now_fn=lambda: next(times),
+                )
+            # Cycle 1 captures live odds; Cycle 2 sees STOP_SELL -> locks all in-window races -> stops early!
+            self.assertEqual(poll_res["cycles_run"], 2)
+            self.assertEqual(poll_res["stop_reason"], "all_in_window_races_locked")
+
+        # Verify workflow concurrency, race-day auto-probing, short-interval polling & strict commit paths
+        wf_dir = BASE_DIR.parent / ".github" / "workflows"
+        for wf_name in ("racing_review.yml", "racing_archive.yml", "football_daily.yml"):
+            txt = (wf_dir / wf_name).read_text(encoding="utf-8")
+            self.assertIn('group: "racing-data-sync"', txt, f"{wf_name} missing shared concurrency group")
+            self.assertIn("cancel-in-progress: false", txt, f"{wf_name} must not cancel in-progress syncs")
+            self.assertNotIn("git add racing_analyzer/data/archives", txt, f"{wf_name} should only commit snapshots/review/notified")
+
+        rr_wf = (wf_dir / "racing_review.yml").read_text(encoding="utf-8")
+        self.assertIn("--probe-race-day", rr_wf)
+        self.assertIn("--pre-race-poll", rr_wf)
+        self.assertIn("--pre-window-min 35", rr_wf)
+        self.assertIn("--post-grace-min 5", rr_wf)
+        self.assertIn("prediction_snapshots", rr_wf)
+        self.assertIn("post_race_review.json", rr_wf)
+        self.assertIn("last_review_notified.json", rr_wf)
+
+        ra_wf = (wf_dir / "racing_archive.yml").read_text(encoding="utf-8")
+        self.assertIn("--probe-race-day", ra_wf)
+
+    def test_live_going_sync_placeholder_upgrade_and_locked_race_preservation(self) -> None:
+        import copy
+        import json
+        import tempfile
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+        from build_static_site import export_racing_site, run_pre_race_odds_poll
+        from data_fetcher import HKT, _parse_going, probe_today_race_day
+        from post_race_review import load_all_prediction_snapshots
+        from weather_track import compile_weather_track_summary, normalize_going_label
+
+        # 1. Normalization of shorthand, full Chinese, English, and placeholder going labels
+        self.assertEqual(normalize_going_label("好至快"), "好至快地")
+        self.assertEqual(normalize_going_label("好至黏"), "好至黏地")
+        self.assertEqual(normalize_going_label("黏至軟"), "黏至軟地")
+        self.assertEqual(normalize_going_label("Good to Yielding"), "好至黏地")
+        self.assertEqual(normalize_going_label("Soft"), "軟地")
+        self.assertEqual(normalize_going_label("好地（待掛牌）"), "")
+        self.assertEqual(_parse_going('草地, "B+2" 賽道, 1400米, 好至快 獎金'), "好至快地")
+        self.assertEqual(_parse_going("好地（待掛牌）"), "")
+
+        rc_base = _build_synthetic_racecard_fixture()
+        rc_base["ok"] = True
+        rr = _build_synthetic_recent_results_fixture()
+        m_date = rc_base["meeting"]["date"]  # 2026-12-30
+        m_venue = rc_base["meeting"]["venue_code"]  # HV
+        # Start with un-posted going ("") on every race to simulate morning '好地（待掛牌）'
+        for r in rc_base["races"]:
+            r["going"] = ""
+
+        r1_h, r1_m = (int(x) for x in rc_base["races"][0]["post_time"].split(":"))
+        r1_post_dt = datetime.strptime(m_date, "%Y-%m-%d").replace(hour=r1_h, minute=r1_m, tzinfo=HKT)
+
+        # Stale morning weather_track cache stuck on '好地（待掛牌）' for the SAME meeting_date
+        stale_wt_cache = compile_weather_track_summary(
+            venue_code=m_venue,
+            meeting_date=m_date,
+            dominant_track="A",
+            racecard_turf_going="",
+        )
+        self.assertEqual(stale_wt_cache["track"]["turf_going"], "好地（待掛牌）")
+        wt_store = {"current": copy.deepcopy(stale_wt_cache)}
+
+        def _make_odds_client(r1_closed: bool = False) -> Any:
+            class _Cli:
+                def fetch_meeting_odds(self, date_str: str, venue_code: str, race_numbers: list[int]) -> dict[str, object]:
+                    by_race = {}
+                    for r in rc_base["races"]:
+                        rno = int(r["race_no"])
+                        closed = r1_closed and rno == 1
+                        win_map = {int(h["horse_no"]): round(2.6 + i * 1.4, 1) for i, h in enumerate(r["runners"])}
+                        pla_map = {k: round(1.0 + (v - 1.0) * 0.3, 1) for k, v in win_map.items()}
+                        by_race[rno] = {
+                            "race_no": rno,
+                            "available": not closed,
+                            "sell_status": "STOP_SELL" if closed else "START_SELL",
+                            "pool_status": "CLOSED" if closed else "START_SELL",
+                            "updated_at": f"{m_date} 18:45 HKT",
+                            "win_odds": {} if closed else win_map,
+                            "place_odds": {} if closed else pla_map,
+                            "hot_favs": [1],
+                            "odds_drops": {},
+                            "scratched_nos": [],
+                        }
+                    return {
+                        "ok": True,
+                        "date": date_str,
+                        "venue_code": venue_code,
+                        "open_races": sum(1 for v in by_race.values() if v["available"]),
+                        "total_races_queried": len(race_numbers),
+                        "by_race": by_race,
+                        "fetched_at": f"{m_date} 18:45 HKT",
+                    }
+            return _Cli()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            out_dir = root / "dist"
+            snap_dir = root / "snapshots"
+            rc_path = root / "racecard.json"
+
+            # Step A: probe_today_race_day syncs racecard.json with initial placeholder -> '黏地' from going_fetcher
+            with patch("data_fetcher.fetch_upcoming_meeting", return_value=copy.deepcopy(rc_base)):
+                probe_res = probe_today_race_day(
+                    target_date=m_date,
+                    now_hkt=r1_post_dt - timedelta(minutes=25),
+                    sync_racecard=True,
+                    racecard_path=rc_path,
+                    snapshots_dir=snap_dir,
+                    going_fetcher=lambda *a, **kw: {"ok": True, "turf_going": "好地", "source": "馬會排位表掛牌"},
+                )
+            self.assertTrue(probe_res["is_race_day"])
+            self.assertTrue(probe_res["racecard_synced"])
+            self.assertEqual(probe_res["turf_going"], "好地")
+            rc_disk = json.loads(rc_path.read_text(encoding="utf-8"))
+            self.assertTrue(all(r["going"] == "好地" for r in rc_disk["races"]))
+
+            # Reset racecard on disk to empty going ("待掛牌") to prove --pre-race-poll upgrades it end-to-end
+            rc_placeholder = copy.deepcopy(rc_base)
+            rc_path.write_text(json.dumps(rc_placeholder, ensure_ascii=False), encoding="utf-8")
+
+            def _load_rc_from_disk() -> dict[str, Any]:
+                return json.loads(rc_path.read_text(encoding="utf-8"))
+
+            def _save_wt(payload: dict[str, Any]) -> None:
+                wt_store["current"] = copy.deepcopy(payload)
+
+            with (
+                patch("build_static_site.load_racecard", side_effect=_load_rc_from_disk),
+                patch("build_static_site.load_recent_results", return_value=rr),
+                patch("build_static_site.load_weather_track_cache", side_effect=lambda: copy.deepcopy(wt_store["current"])),
+                patch("build_static_site.save_weather_track_cache", side_effect=_save_wt),
+                patch("build_static_site.load_live_odds_cache", return_value=None),
+                patch("build_static_site.save_live_odds_cache", return_value=None),
+                patch("build_static_site.build_and_save_post_race_review", return_value={"cumulative": {}}),
+            ):
+                # Step B: Initial capture at T-30m with stale '好地（待掛牌）' (no live going yet)
+                export_racing_site(
+                    output_dir=out_dir,
+                    odds_only=True,
+                    snapshots_only=True,
+                    now_hkt=r1_post_dt - timedelta(minutes=30),
+                    odds_client=_make_odds_client(r1_closed=False),
+                    snapshots_dir=snap_dir,
+                    going_fetcher=lambda *a, **kw: {},
+                    racecard_path=rc_path,
+                )
+                snap_init = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+                self.assertEqual(snap_init["races"][0]["going"], "好地（待掛牌）")
+
+                # Step C: --pre-race-poll at T-15m picks up official '好地' (overriding cached '好地（待掛牌）'!)
+                run_pre_race_odds_poll(
+                    output_dir=out_dir,
+                    poll_cycles=1,
+                    poll_interval_sec=0,
+                    snapshots_only=True,
+                    snapshots_dir=snap_dir,
+                    odds_client=_make_odds_client(r1_closed=False),
+                    going_fetcher=lambda *a, **kw: {"ok": True, "turf_going": "好地", "source": "馬會排位表掛牌"},
+                    racecard_path=rc_path,
+                    sleep_fn=lambda _: None,
+                    now_fn=lambda: r1_post_dt - timedelta(minutes=15),
+                )
+                snap_good = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+                self.assertEqual(snap_good["races"][0]["going"], "好地")
+                self.assertEqual(snap_good["races"][1]["going"], "好地")
+                self.assertEqual(snap_good["weather_track_summary"]["turf_going"], "好地")
+                site_good = json.loads((out_dir / "data" / "racing_snapshot.json").read_text(encoding="utf-8"))
+                self.assertEqual(site_good["races"][0]["going"], "好地")
+
+                # Step D: Mid-meeting rain! R1 pool closes (STOP_SELL -> locked at '好地'),
+                # while HKJC updates going to '黏地' -> then '軟地' for unlocked R2 & R3!
+                run_pre_race_odds_poll(
+                    output_dir=out_dir,
+                    poll_cycles=1,
+                    poll_interval_sec=0,
+                    snapshots_only=True,
+                    snapshots_dir=snap_dir,
+                    odds_client=_make_odds_client(r1_closed=True),
+                    going_fetcher=lambda *a, **kw: {"ok": True, "turf_going": "黏地", "source": "馬會排位表掛牌"},
+                    racecard_path=rc_path,
+                    sleep_fn=lambda _: None,
+                    now_fn=lambda: r1_post_dt + timedelta(minutes=2),
+                )
+                # Immediately after R1 locks on this cycle, racecard.json & snapshot must already keep R1='好地' and R2/R3='黏地'!
+                rc_mid = json.loads(rc_path.read_text(encoding="utf-8"))
+                self.assertEqual(rc_mid["races"][0]["going"], "好地")
+                self.assertEqual(rc_mid["races"][1]["going"], "黏地")
+                # Lock R1 is now persisted; next poll brings '軟地'
+                run_pre_race_odds_poll(
+                    output_dir=out_dir,
+                    poll_cycles=1,
+                    poll_interval_sec=0,
+                    snapshots_only=True,
+                    snapshots_dir=snap_dir,
+                    odds_client=_make_odds_client(r1_closed=True),
+                    going_fetcher=lambda *a, **kw: {"ok": True, "turf_going": "軟地", "source": "馬會排位表掛牌"},
+                    racecard_path=rc_path,
+                    sleep_fn=lambda _: None,
+                    now_fn=lambda: r1_post_dt + timedelta(minutes=12),
+                )
+
+                # Verify prediction_snapshots: R1 locked & preserved at '好地'; R2/R3 updated to '軟地' with history!
+                snap_rain = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+                self.assertTrue(snap_rain["races"][0]["locked"])
+                self.assertEqual(snap_rain["races"][0]["going"], "好地")
+                self.assertFalse(snap_rain["races"][1]["locked"])
+                self.assertEqual(snap_rain["races"][1]["going"], "軟地")
+                self.assertEqual(snap_rain["races"][2]["going"], "軟地")
+                r2_hist_labels = [x["going"] for x in snap_rain["races"][1]["going_history"]]
+                self.assertEqual(r2_hist_labels, ["好地（待掛牌）", "好地", "黏地", "軟地"])
+
+                # Verify racecard.json on disk: R1 preserved at '好地', R2/R3 updated to '軟地'
+                rc_after = json.loads(rc_path.read_text(encoding="utf-8"))
+                self.assertEqual(rc_after["races"][0]["going"], "好地")
+                self.assertEqual(rc_after["races"][1]["going"], "軟地")
+                self.assertEqual(rc_after["races"][2]["going"], "軟地")
+
+                # Verify racing_snapshot.json: R1 preserved at '好地', R2/R3 show '軟地' & wetness_level=2
+                site_rain = json.loads((out_dir / "data" / "racing_snapshot.json").read_text(encoding="utf-8"))
+                self.assertEqual(site_rain["races"][0]["going"], "好地")
+                self.assertEqual(site_rain["races"][0]["track_profile"]["going_label"], "好地")
+                self.assertEqual(site_rain["races"][1]["going"], "軟地")
+                self.assertEqual(site_rain["races"][1]["track_profile"]["wetness_level"], 2)
+                self.assertTrue(site_rain["races"][1]["track_profile"]["is_affected_going"])
+
+                # Step E: Empty/failed going fetch must NOT downgrade '軟地' back to '好地（待掛牌）'
+                run_pre_race_odds_poll(
+                    output_dir=out_dir,
+                    poll_cycles=1,
+                    poll_interval_sec=0,
+                    snapshots_only=True,
+                    snapshots_dir=snap_dir,
+                    odds_client=_make_odds_client(r1_closed=True),
+                    going_fetcher=lambda *a, **kw: {},
+                    racecard_path=rc_path,
+                    sleep_fn=lambda _: None,
+                    now_fn=lambda: r1_post_dt + timedelta(minutes=15),
+                )
+                snap_final = load_all_prediction_snapshots(snap_dir, archives_dir=None)[0]
+                self.assertEqual(snap_final["races"][0]["going"], "好地")
+                self.assertEqual(snap_final["races"][1]["going"], "軟地")
+
+    def test_cross_date_result_contamination_and_999_sentinel_odds_guards(self) -> None:
+        from unittest.mock import patch
+        import data_fetcher as df_mod
+        from data_fetcher import _extract_results_page_date_and_race, _parse_results_page
+        from hkjc_racing_odds import _safe_odd, parse_race_pm_pools
+        from post_race_review import evaluate_post_race_review
+
+        # 1. _extract_results_page_date_and_race & _parse_results_page reject HKJC silent fallback page
+        class _FakeEl:
+            def __init__(self, text: str) -> None:
+                self._text = text
+
+            def get_text(self, *_args: object, **_kwargs: object) -> str:
+                return self._text
+
+        class _FakeResultsSoup:
+            def __init__(self, date_hdr: str, race_tab: str) -> None:
+                self._date_el = _FakeEl(date_hdr)
+                self._tab_el = _FakeEl(race_tab)
+
+            def select(self, sel: str) -> list[_FakeEl]:
+                return [self._date_el] if "raceMeeting" in sel or "f_fs13" in sel else []
+
+            def select_one(self, sel: str) -> _FakeEl | None:
+                return self._tab_el if "race_tab" in sel else None
+
+            def get_text(self, *_args: object, **_kwargs: object) -> str:
+                return f"{self._date_el._text} {self._tab_el._text}"
+
+            def find_all(self, *_args: object, **_kwargs: object) -> list[object]:
+                return []
+
+        fake_fallback_soup = _FakeResultsSoup(
+            "賽事日期: 29/12/2026 跑馬地",
+            "第 1 場 (298) 第五班 - 1650米 - (40-0) 好地",
+        )
+        p_date, p_rno = _extract_results_page_date_and_race(fake_fallback_soup)
+        self.assertEqual(p_date, "2026-12-29")
+        self.assertEqual(p_rno, 1)
+        with patch.object(df_mod, "_make_soup", return_value=fake_fallback_soup):
+            # Requesting 2027-01-01 when HKJC returned 2026-12-29 -> MUST return empty!
+            self.assertEqual(_parse_results_page("<html></html>", "2027-01-01", 1), [])
+            # Requesting Race 3 when page shows Race 1 -> MUST return empty!
+            self.assertEqual(_parse_results_page("<html></html>", "2026-12-29", 3), [])
+
+        if df_mod.BeautifulSoup is not None and df_mod.requests is not None:
+            fallback_html = """
+            <html><body>
+              <div class="raceMeeting_select">賽事日期: 29/12/2026 跑馬地</div>
+              <div class="race_tab">第 1 場 (298) 第五班 - 1650米 - (40-0) 好地</div>
+              <table>
+                <tr><th>名次</th><th>馬號</th><th>馬名</th><th>騎師</th><th>練馬師</th><th>實際負磅</th><th>排位體重</th><th>檔位</th><th>頭馬距離</th><th>沿途走位</th><th>完成時間</th><th>獨贏賠率</th></tr>
+                <tr><td>1</td><td>8</td><td>銳一 (J037)</td><td>布文</td><td>方嘉柏</td><td>126</td><td>1100</td><td>3</td><td>-</td><td>4 4 3 1</td><td>1.40.10</td><td>2.7</td></tr>
+                <tr><td>2</td><td>1</td><td>安定神駒 (L059)</td><td>潘頓</td><td>蔡約翰</td><td>128</td><td>1120</td><td>1</td><td>1</td><td>2 2 2 2</td><td>1.40.25</td><td>19</td></tr>
+                <tr><td>3</td><td>2</td><td>無極勇將 (J169)</td><td>田泰安</td><td>告東尼</td><td>125</td><td>1090</td><td>4</td><td>2</td><td>3 3 4 3</td><td>1.40.40</td><td>10</td></tr>
+                <tr><td>4</td><td>3</td><td>第四馬 (K111)</td><td>艾兆禮</td><td>呂健威</td><td>124</td><td>1080</td><td>5</td><td>3</td><td>5 5 5 4</td><td>1.40.60</td><td>8.5</td></tr>
+              </table>
+            </body></html>
+            """
+            self.assertEqual(_parse_results_page(fallback_html, "2027-01-01", 1), [])
+            self.assertEqual(_parse_results_page(fallback_html, "2026-12-29", 3), [])
+            valid_recs = _parse_results_page(fallback_html, "2026-12-29", 1)
+            self.assertEqual(len(valid_recs), 4)
+            self.assertEqual(valid_recs[0]["horse_name"], "銳一")
+
+        # 2. HKJC 999 unopened-pool sentinel odds are rejected & not misclassified as scratched
+        self.assertIsNone(_safe_odd("999"))
+        self.assertIsNone(_safe_odd(999.0))
+        self.assertEqual(_safe_odd("24.5"), 24.5)
+        unopened_resp = {
+            "data": {
+                "raceMeetings": [
+                    {
+                        "pmPools": [
+                            {
+                                "id": "MTG_20270101_0003WIN3",
+                                "status": "START_SELL",
+                                "sellStatus": "START_SELL",
+                                "oddsType": "WIN",
+                                "oddsNodes": [
+                                    {"combString": "01", "oddsValue": "1.6"},
+                                    {"combString": "02", "oddsValue": "999"},
+                                    {"combString": "03", "oddsValue": "999"},
+                                    {"combString": "04", "oddsValue": "999"},
+                                    {"combString": "05", "oddsValue": "999"},
+                                    {"combString": "06", "oddsValue": "999"},
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+        parsed_unopened = parse_race_pm_pools(unopened_resp, race_no=3)
+        self.assertFalse(parsed_unopened["available"])
+        self.assertEqual(parsed_unopened["win_odds"], {})
+        self.assertEqual(parsed_unopened["scratched_nos"], [])
+        self.assertEqual(parsed_unopened["sentinel_999_nos"], [2, 3, 4, 5, 6])
+
+        # 3. evaluate_post_race_review self-heals polluted results (duplicate 1. 銳一) & 999.0 EV explosions!
+        poisoned_snap = {
+            "meeting": {"date": "2027-01-01", "weekday": "星期五", "venue": "沙田", "venue_code": "ST", "total_races": 1},
+            "locked": True,
+            "live_odds_available": True,
+            "races": [
+                {
+                    "race_no": 3,
+                    "race_name": "洋紫荊短途錦標",
+                    "post_time": "13:30",
+                    "surface": "草地",
+                    "going": "好地",
+                    "distance": 1000,
+                    "field_size": 5,
+                    "place_spots": 2,
+                    "tier": "C",
+                    "live_odds_available": True,
+                    "banker": {
+                        "horse_no": 1,
+                        "horse_name": "包裝戰仕",
+                        "brand_no": "K001",
+                        "win_prob": 0.40,
+                        "place_prob": 0.72,
+                        "blended_win_prob": 0.18,
+                        "fair_win_odds": 2.5,
+                        "live_win_odds": 999.0,
+                        "ev": 178.2783,
+                    },
+                    "legs": [
+                        {"horse_no": 2, "horse_name": "千帆駒", "brand_no": "L153"},
+                        {"horse_no": 3, "horse_name": "櫻花酒杯", "brand_no": "L230"},
+                        {"horse_no": 4, "horse_name": "一起美麗", "brand_no": "K600"},
+                    ],
+                    "top3": [
+                        {"horse_no": 1, "horse_name": "包裝戰仕", "brand_no": "K001"},
+                        {"horse_no": 2, "horse_name": "千帆駒", "brand_no": "L153"},
+                        {"horse_no": 3, "horse_name": "櫻花酒杯", "brand_no": "L230"},
+                    ],
+                    "runners": [
+                        {"horse_no": 1, "horse_name": "包裝戰仕", "brand_no": "K001", "win_prob": 0.40, "place_prob": 0.72, "live_win_odds": 999.0, "ev": 178.2783},
+                        {"horse_no": 2, "horse_name": "千帆駒", "brand_no": "L153", "win_prob": 0.20, "place_prob": 0.50, "live_win_odds": 999.0, "ev": 43.76},
+                        {"horse_no": 3, "horse_name": "櫻花酒杯", "brand_no": "L230", "win_prob": 0.15, "place_prob": 0.40, "live_win_odds": 999.0, "ev": 31.25},
+                        {"horse_no": 4, "horse_name": "一起美麗", "brand_no": "K600", "win_prob": 0.15, "place_prob": 0.35, "live_win_odds": 999.0, "ev": 28.94},
+                        {"horse_no": 5, "horse_name": "超輕鬆", "brand_no": "L148", "win_prob": 0.10, "place_prob": 0.25, "live_win_odds": 999.0, "ev": 20.0},
+                    ],
+                }
+            ],
+        }
+        polluted_results = [
+            # Foreign-race contaminants from 2026-12-29 HV R1 stamped with 2027-01-01
+            {"date": "2027-01-01", "race_no": 3, "place": 1, "horse_name": "銳一", "brand_no": "J037", "win_odds": 2.7, "field_size": 12},
+            {"date": "2027-01-01", "race_no": 3, "place": 2, "horse_name": "安定神駒", "brand_no": "L059", "win_odds": 19.0, "field_size": 12},
+            {"date": "2027-01-01", "race_no": 3, "place": 3, "horse_name": "無極勇將", "brand_no": "J169", "win_odds": 10.0, "field_size": 12},
+            # Real 2027-01-01 ST R3 results
+            {"date": "2027-01-01", "race_no": 3, "place": 1, "horse_name": "櫻花酒杯", "brand_no": "L230", "win_odds": 11.0, "field_size": 5},
+            {"date": "2027-01-01", "race_no": 3, "place": 2, "horse_name": "千帆駒", "brand_no": "L153", "win_odds": 5.9, "field_size": 5},
+            {"date": "2027-01-01", "race_no": 3, "place": 3, "horse_name": "超輕鬆", "brand_no": "L148", "win_odds": 15.0, "field_size": 5},
+            {"date": "2027-01-01", "race_no": 3, "place": 4, "horse_name": "包裝戰仕", "brand_no": "K001", "win_odds": 1.8, "field_size": 5},
+            {"date": "2027-01-01", "race_no": 3, "place": 5, "horse_name": "一起美麗", "brand_no": "K600", "win_odds": 20.0, "field_size": 5},
+        ]
+        rev = evaluate_post_race_review(snapshots=[poisoned_snap], recent_results=polluted_results)
+        r3 = rev["daily_reviews"][0]["races"][0]
+        # Top 3 must be ONLY real ST R3 finishers (1, 2, 3), NEVER '銳一'!
+        self.assertEqual([x["place"] for x in r3["actual_top3"]], [1, 2, 3])
+        self.assertEqual([x["horse_name"] for x in r3["actual_top3"]], ["櫻花酒杯", "千帆駒", "超輕鬆"])
+        # Poisoned 999.0 odds must be rejected -> falls back to official SP, EV is reasonable (not +17827%!)
+        self.assertEqual(r3["odds_source"], "official_sp_fallback")
+        self.assertIsNone(r3["banker"]["pre_race_odds"])
+        self.assertLess(abs(r3["banker"]["ev"]), 2.0)
+        # Positive-EV value picks are recovered (instead of dropped by 999.0 > max_odds=25.0)!
+        self.assertGreaterEqual(rev["daily_reviews"][0]["summary"]["value_bets"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

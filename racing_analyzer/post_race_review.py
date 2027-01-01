@@ -53,6 +53,29 @@ DEFAULT_MIN_ODDS = 1.8
 DEFAULT_MAX_ODDS = 25.0
 KELLY_FRACTION = 0.25
 KELLY_CAP = 0.04
+DEFAULT_LATE_GATE_GRACE_MINUTES = 5
+MAX_ODDS_SNAPSHOTS_PER_RACE = 48
+
+OPEN_POOL_STATUSES = frozenset({"SELLING", "SELLINGSTARTED", "START_SELL", "STARTSELL", "OPEN", "STARTED"})
+CLOSED_POOL_STATUSES = frozenset(
+    {
+        "STOP_SELL",
+        "STOPSELL",
+        "CLOSED",
+        "ENDED",
+        "SETTLED",
+        "FINAL",
+        "PAYOUT",
+        "RESULT",
+        "RESULTED",
+        "COMPLETED",
+        "REFUND",
+        "CANCELLED",
+        "ABANDONED",
+        "OFF",
+        "FINISHED",
+    }
+)
 
 TIER_ORDER = ("S", "A", "B", "C")
 TIER_LABELS: dict[str, str] = {
@@ -116,17 +139,337 @@ def _norm_brand(brand: Any) -> str:
 
 
 def _parse_race_post_dt_hkt(meeting_date: str, post_time: str) -> datetime | None:
-    """Parse meeting_date ('YYYY-MM-DD') + post_time ('HH:MM') into timezone-aware HKT datetime."""
-    if not meeting_date or not post_time:
+    """Parse meeting_date ('YYYY-MM-DD') + post_time ('HH:MM' or ISO-8601) into timezone-aware HKT datetime."""
+    if not post_time:
         return None
-    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(post_time))
+    raw = str(post_time).strip()
+    if "T" in raw:
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=HKT)
+            return dt.astimezone(HKT)
+        except Exception:
+            pass
+    if not meeting_date:
+        return None
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$", raw)
     if not m:
         return None
     try:
         dt = datetime.strptime(meeting_date[:10], "%Y-%m-%d")
-        return dt.replace(hour=int(m.group(1)), minute=int(m.group(2)), tzinfo=HKT)
+        return dt.replace(
+            hour=int(m.group(1)),
+            minute=int(m.group(2)),
+            second=int(m.group(3) or 0),
+            tzinfo=HKT,
+        )
     except Exception:
         return None
+
+
+def _norm_pool_token(val: Any) -> str:
+    return re.sub(r"[\s\-]+", "_", str(val or "").strip().upper())
+
+
+def classify_pool_state(
+    sell_status: Any = "",
+    pool_status: Any = "",
+    live_odds_available: bool = False,
+) -> str:
+    """
+    Classify HKJC betting pool state:
+    - 'closed': betting has stopped / pool closed / final / settled
+    - 'open': pool explicitly selling/open AND live odds available
+    - 'open_inferred': live odds present without explicit status token
+    - 'open_empty': status says open/selling but no valid live odds nodes returned
+    - 'unknown': no live pool info available
+    """
+    s_tok = _norm_pool_token(sell_status)
+    p_tok = _norm_pool_token(pool_status)
+    for tok in (s_tok, p_tok):
+        if not tok:
+            continue
+        if tok in CLOSED_POOL_STATUSES or tok.startswith(
+            ("STOP", "CLOSE", "SETTLE", "PAYOUT", "CANCEL", "ABANDON", "REFUND", "FINAL")
+        ):
+            return "closed"
+    if s_tok in OPEN_POOL_STATUSES or p_tok in OPEN_POOL_STATUSES:
+        return "open" if live_odds_available else "open_empty"
+    if live_odds_available:
+        return "open_inferred"
+    return "unknown"
+
+
+def evaluate_race_lock_state(
+    race_no: int,
+    meeting_date: str,
+    post_time: str,
+    now_dt: datetime,
+    settled_rnos: set[int],
+    old_r: dict[str, Any] | None = None,
+    new_r: dict[str, Any] | None = None,
+    late_gate_grace_minutes: int = DEFAULT_LATE_GATE_GRACE_MINUTES,
+) -> tuple[bool, str]:
+    """
+    Dynamic race lock decision prioritizing official results & HKJC pool status over
+    rigid scheduled `post_time`, allowing late gate loading (`post_time` to `post_time + grace`)
+    while HKJC betting pools remain open (`SELLING`).
+
+    Priority order:
+    1. Previously locked race -> stays locked.
+    2. Official result present in `settled_rnos` -> lock (`official_result`).
+    3. Pool status explicitly closed (`STOP_SELL` / `CLOSED` / `FINAL` / `SETTLED` / etc.) -> lock (`pool_closed`).
+    4. Scheduled `post_time` fallback with late-gate tolerance:
+       - Before `post_time` -> unlocked.
+       - Between `post_time` and `post_time + late_gate_grace_minutes` AND incoming pool is actively open ->
+         unlocked (`late_gate_open_pool`), capturing late pre-race odds!
+       - Past `post_time + late_gate_grace_minutes` -> lock (`post_time_grace_exceeded`) to guard against
+         stale cached `SELLING` feeds after jump.
+       - At/after `post_time` without an open pool -> lock (`post_time_pool_not_open`).
+    """
+    if old_r is not None and old_r.get("locked"):
+        return True, str(old_r.get("lock_reason") or "previously_locked")
+
+    if int(race_no) in settled_rnos:
+        return True, "official_result"
+
+    new_pool_state = (
+        classify_pool_state(
+            new_r.get("sell_status"),
+            new_r.get("pool_status"),
+            bool(new_r.get("live_odds_available")),
+        )
+        if isinstance(new_r, dict)
+        else "unknown"
+    )
+    old_pool_state = (
+        classify_pool_state(
+            old_r.get("sell_status"),
+            old_r.get("pool_status"),
+            bool(old_r.get("live_odds_available")),
+        )
+        if isinstance(old_r, dict)
+        else "unknown"
+    )
+    if new_pool_state == "closed" or old_pool_state == "closed":
+        return True, "pool_closed"
+
+    eff_post_time = post_time or (old_r.get("post_time", "") if isinstance(old_r, dict) else "") or (
+        new_r.get("post_time", "") if isinstance(new_r, dict) else ""
+    )
+    post_dt = _parse_race_post_dt_hkt(meeting_date, eff_post_time)
+    if post_dt is None:
+        return False, ""
+
+    now_hkt = now_dt.astimezone(HKT) if now_dt.tzinfo else now_dt.replace(tzinfo=HKT)
+    if now_hkt < post_dt:
+        return False, ""
+
+    if new_pool_state in ("open", "open_inferred"):
+        grace_end = post_dt + timedelta(minutes=max(0, int(late_gate_grace_minutes)))
+        if now_hkt <= grace_end:
+            return False, "late_gate_open_pool"
+        return True, "post_time_grace_exceeded"
+
+    return True, "post_time_pool_not_open"
+
+
+def _extract_odds_point_from_race_entry(
+    race_entry: dict[str, Any],
+    captured_at_str: str = "",
+    captured_at_iso: str = "",
+    meeting_date: str = "",
+    now_dt: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Build a compact timestamped odds snapshot point from a race snapshot entry (or None if no live odds)."""
+    if not isinstance(race_entry, dict) or not race_entry.get("live_odds_available"):
+        return None
+    win_odds: dict[str, float] = {}
+    place_odds: dict[str, float] = {}
+    hot_favs: list[int] = []
+    odds_drops: dict[str, float] = {}
+    for r in race_entry.get("runners") or []:
+        if not isinstance(r, dict) or r.get("horse_no") is None:
+            continue
+        hno = int(r["horse_no"])
+        hk = str(hno)
+        wo = _safe_float(r.get("live_win_odds"))
+        po = _safe_float(r.get("live_place_odds"))
+        if wo is not None and 1.01 <= wo < 999.0:
+            win_odds[hk] = round(wo, 2)
+        if po is not None and 1.01 <= po < 999.0:
+            place_odds[hk] = round(po, 2)
+        if r.get("hot_favourite"):
+            hot_favs.append(hno)
+        dv = _safe_float(r.get("odds_drop_value"))
+        if dv is not None and dv > 0:
+            odds_drops[hk] = round(dv, 1)
+    if len(win_odds) < 2:
+        return None
+
+    cap_str = captured_at_str or str(race_entry.get("captured_at") or "")
+    cap_iso = captured_at_iso or (now_dt.isoformat() if now_dt else "")
+    mins_to_post: float | None = None
+    if meeting_date and now_dt is not None:
+        pt_dt = _parse_race_post_dt_hkt(meeting_date, str(race_entry.get("post_time") or ""))
+        if pt_dt is not None:
+            now_hkt = now_dt.astimezone(HKT) if now_dt.tzinfo else now_dt.replace(tzinfo=HKT)
+            mins_to_post = round((pt_dt - now_hkt).total_seconds() / 60.0, 2)
+
+    overround = round(sum(1.0 / v for v in win_odds.values() if v > 0), 4) if len(win_odds) >= 4 else None
+    return {
+        "captured_at": cap_str,
+        "timestamp": cap_iso,
+        "odds_updated_at": str(race_entry.get("live_odds_updated_at") or ""),
+        "sell_status": str(race_entry.get("sell_status") or ""),
+        "pool_status": str(race_entry.get("pool_status") or ""),
+        "minutes_to_post": mins_to_post,
+        "win_overround": overround,
+        "scratched_hash": str(race_entry.get("scratched_hash") or ""),
+        "win_odds": win_odds,
+        "place_odds": place_odds,
+        "hot_favs": sorted(set(hot_favs)),
+        "odds_drops": odds_drops,
+    }
+
+
+def _odds_point_signature(pt: dict[str, Any] | None) -> tuple[Any, ...]:
+    if not isinstance(pt, dict):
+        return ()
+    return (
+        tuple(sorted((str(k), round(float(v), 2)) for k, v in (pt.get("win_odds") or {}).items())),
+        tuple(sorted((str(k), round(float(v), 2)) for k, v in (pt.get("place_odds") or {}).items())),
+        str(pt.get("sell_status") or ""),
+        str(pt.get("pool_status") or ""),
+        str(pt.get("scratched_hash") or ""),
+        str(pt.get("odds_updated_at") or ""),
+    )
+
+
+def merge_race_odds_history(
+    old_r: dict[str, Any] | None,
+    new_r: dict[str, Any],
+    meeting_date: str = "",
+) -> bool:
+    """
+    Preserve `early_odds` (first live odds ever captured, NEVER overwritten),
+    update `last_pre_race_odds` (most recent valid live odds, NEVER downgraded to None),
+    and append distinct timestamped points to `odds_snapshots`.
+
+    Returns True if a new odds snapshot point was appended or odds history changed.
+    """
+    old_early: dict[str, Any] | None = None
+    old_last: dict[str, Any] | None = None
+    old_snaps: list[dict[str, Any]] = []
+
+    if isinstance(old_r, dict):
+        if isinstance(old_r.get("early_odds"), dict) and (old_r["early_odds"].get("win_odds") or {}):
+            old_early = dict(old_r["early_odds"])
+        if isinstance(old_r.get("last_pre_race_odds"), dict) and (old_r["last_pre_race_odds"].get("win_odds") or {}):
+            old_last = dict(old_r["last_pre_race_odds"])
+        if isinstance(old_r.get("odds_snapshots"), list):
+            old_snaps = [dict(x) for x in old_r["odds_snapshots"] if isinstance(x, dict) and (x.get("win_odds") or {})]
+
+        # Backfill legacy snapshot entries that had live_odds_available=True before early_odds existed
+        if old_early is None and old_r.get("live_odds_available"):
+            legacy_pt = _extract_odds_point_from_race_entry(
+                old_r,
+                captured_at_str=str(old_r.get("first_captured_at") or old_r.get("captured_at") or ""),
+                meeting_date=meeting_date,
+            )
+            if legacy_pt is not None:
+                old_early = legacy_pt
+                if old_last is None:
+                    old_last = dict(legacy_pt)
+                if not old_snaps:
+                    old_snaps = [dict(legacy_pt)]
+
+    new_pt: dict[str, Any] | None = None
+    if isinstance(new_r.get("last_pre_race_odds"), dict) and (new_r["last_pre_race_odds"].get("win_odds") or {}):
+        new_pt = dict(new_r["last_pre_race_odds"])
+    elif new_r.get("live_odds_available"):
+        new_pt = _extract_odds_point_from_race_entry(new_r, meeting_date=meeting_date)
+
+    # 1. early_odds: immutable once first valid live odds captured
+    merged_early = old_early if old_early is not None else (dict(new_pt) if new_pt is not None else None)
+    # 2. last_pre_race_odds: latest valid live odds; never downgraded to None
+    merged_last = dict(new_pt) if new_pt is not None else old_last
+
+    # 3. odds_snapshots: chronological append when odds/status/scratchings/update_time changed
+    merged_snaps = list(old_snaps)
+    appended = False
+    if new_pt is not None:
+        if not merged_snaps or _odds_point_signature(new_pt) != _odds_point_signature(merged_snaps[-1]):
+            merged_snaps.append(dict(new_pt))
+            appended = True
+            if len(merged_snaps) > MAX_ODDS_SNAPSHOTS_PER_RACE:
+                merged_snaps = [merged_snaps[0], *merged_snaps[-(MAX_ODDS_SNAPSHOTS_PER_RACE - 1) :]]
+
+    new_r["early_odds"] = merged_early
+    new_r["last_pre_race_odds"] = merged_last
+    new_r["odds_snapshots"] = merged_snaps
+    return appended
+
+
+def _is_placeholder_going_str(val: Any) -> bool:
+    s = str(val or "").strip()
+    if not s or s in ("-", "---", "N/A", "未知"):
+        return True
+    return "待掛牌" in s or "未掛牌" in s
+
+
+def merge_race_going_history(
+    old_r: dict[str, Any] | None,
+    new_r: dict[str, Any],
+    captured_at_str: str = "",
+) -> bool:
+    """
+    Preserve chronological `going_history` across unlocked pre-race updates and guard against
+    downgrading a real published going (e.g. '黏地') back to a placeholder ('好地（待掛牌）').
+
+    Returns True if going changed to a distinct new value.
+    """
+    old_going = str((old_r or {}).get("going") or "").strip()
+    old_source = str((old_r or {}).get("going_source") or "").strip()
+    new_going = str(new_r.get("going") or "").strip()
+    new_source = str(new_r.get("going_source") or "").strip()
+
+    # Never downgrade a real published going back to an empty / '待掛牌' placeholder
+    if old_going and not _is_placeholder_going_str(old_going) and _is_placeholder_going_str(new_going):
+        new_r["going"] = old_going
+        if old_source:
+            new_r["going_source"] = old_source
+        new_going = old_going
+        new_source = old_source
+
+    history: list[dict[str, Any]] = []
+    if isinstance(old_r, dict) and isinstance(old_r.get("going_history"), list):
+        history = [dict(x) for x in old_r["going_history"] if isinstance(x, dict) and x.get("going")]
+    elif old_going:
+        history = [
+            {
+                "going": old_going,
+                "source": old_source or ("預設／待馬會掛牌" if _is_placeholder_going_str(old_going) else "馬會掛牌"),
+                "recorded_at": str((old_r or {}).get("first_captured_at") or (old_r or {}).get("captured_at") or ""),
+            }
+        ]
+
+    changed = False
+    if new_going:
+        last_g = str(history[-1].get("going") or "") if history else ""
+        if new_going != last_g:
+            history.append(
+                {
+                    "going": new_going,
+                    "source": new_source or ("預設／待馬會掛牌" if _is_placeholder_going_str(new_going) else "馬會掛牌"),
+                    "recorded_at": captured_at_str or str(new_r.get("captured_at") or ""),
+                }
+            )
+            changed = bool(old_going and new_going != old_going)
+
+    new_r["going_history"] = history
+    return changed
 
 
 def _atomic_write_json(path: Path, payload: Any, compact: bool = False) -> None:
@@ -185,6 +528,9 @@ def _build_race_snapshot_entry(
     min_ev: float = DEFAULT_MIN_EV,
     min_odds: float = DEFAULT_MIN_ODDS,
     max_odds: float = DEFAULT_MAX_ODDS,
+    captured_at_iso: str = "",
+    meeting_date: str = "",
+    now_dt: datetime | None = None,
 ) -> dict[str, Any]:
     """Extract a compact, self-contained pre-race snapshot for one race."""
     runners = race.get("runners") or []
@@ -361,7 +707,14 @@ def _build_race_snapshot_entry(
             "ev": _safe_float(dk_runner.get("live_ev")),
         }
 
-    return {
+    tp_meta = race.get("track_profile") or {}
+    going_val = str(race.get("going") or tp_meta.get("going_label") or "").strip()
+    going_src = str(
+        tp_meta.get("going_source")
+        or ("預設／待馬會掛牌" if _is_placeholder_going_str(going_val) else ("馬會掛牌" if going_val else ""))
+    )
+
+    entry = {
         "race_no": int(race["race_no"]),
         "race_name": race.get("race_name", ""),
         "post_time": race.get("post_time", ""),
@@ -369,7 +722,11 @@ def _build_race_snapshot_entry(
         "venue_code": race.get("venue_code", ""),
         "surface": race.get("surface", "草地"),
         "track": race.get("track", ""),
-        "going": race.get("going", ""),
+        "going": going_val,
+        "going_source": going_src,
+        "going_history": (
+            [{"going": going_val, "source": going_src, "recorded_at": captured_at_str}] if going_val else []
+        ),
         "distance": int(race.get("distance") or 1200),
         "race_class": race.get("race_class", ""),
         "rating_band": race.get("rating_band", ""),
@@ -389,11 +746,17 @@ def _build_race_snapshot_entry(
         "tier": tier,
         "tier_label": tier_label,
         "live_odds_available": has_live,
+        "sell_status": str(live_meta.get("sell_status") or ""),
+        "pool_status": str(live_meta.get("pool_status") or ""),
         "live_odds_updated_at": live_meta.get("updated_at", ""),
         "value_picks_count": value_picks_count,
         "first_captured_at": captured_at_str,
         "captured_at": captured_at_str,
         "locked": False,
+        "lock_reason": "",
+        "early_odds": None,
+        "last_pre_race_odds": None,
+        "odds_snapshots": [],
         "banker": bk_snap,
         "legs": legs_list,
         "top3": top3_list,
@@ -402,6 +765,18 @@ def _build_race_snapshot_entry(
         "qp_top": (rec.get("qp_top") or [])[:3],
         "runners": runner_snaps,
     }
+    odds_pt = _extract_odds_point_from_race_entry(
+        entry,
+        captured_at_str=captured_at_str,
+        captured_at_iso=captured_at_iso,
+        meeting_date=meeting_date or str(race.get("date") or ""),
+        now_dt=now_dt,
+    )
+    if odds_pt is not None:
+        entry["early_odds"] = dict(odds_pt)
+        entry["last_pre_race_odds"] = dict(odds_pt)
+        entry["odds_snapshots"] = [dict(odds_pt)]
+    return entry
 
 
 def _snapshot_path_for_meeting(
@@ -429,25 +804,38 @@ def _find_existing_snapshot_path(
     return None
 
 
+def _race_substantive_signature(r: dict[str, Any]) -> dict[str, Any]:
+    """Strip timestamp/counter metadata so pure no-op polls don't trigger spurious rewrites."""
+    return {
+        k: v
+        for k, v in r.items()
+        if k not in ("captured_at", "first_captured_at", "pre_race_updates", "locked_at")
+    }
+
+
 def save_prediction_snapshot(
     analyzed: dict[str, Any],
     recent_results: list[dict[str, Any]] | None = None,
     snapshots_dir: Path = SNAPSHOTS_DIR,
     now_hkt: datetime | None = None,
     allow_settled_init: bool = False,
+    late_gate_grace_minutes: int = DEFAULT_LATE_GATE_GRACE_MINUTES,
 ) -> dict[str, Any]:
     """
-    Save pre-race prediction snapshot for a meeting with strict overwrite protection.
+    Save pre-race prediction snapshot for a meeting with strict overwrite protection
+    and dynamic pool/result-first locking (tolerating late gate loading).
 
     Protection rules:
     1. If a meeting snapshot already exists and is locked (or all its races already appear
        in `recent_results`), NEVER overwrite it.
     2. If no snapshot exists yet and ALL races of this meeting are already in `recent_results`,
        skip creating a post-hoc snapshot (unless `allow_settled_init=True`).
-    3. Per-race locking: once race R has results in `recent_results` OR `now_hkt >= post_time`,
-       race R's saved pre-race prediction is frozen and preserved verbatim on later runs.
-    4. No live-odds downgrade: if an unlocked race already captured live HKJC odds, a later
-       run without live odds will NOT overwrite it.
+    3. Dynamic per-race locking: prioritize official results & HKJC pool closed status
+       (`STOP_SELL`/`CLOSED`/`FINAL`/etc.) over rigid scheduled `post_time`. While a pool
+       is actively `SELLING` within `[post_time, post_time + late_gate_grace_minutes]`,
+       keep capturing late pre-race odds; freeze once pool closes, results arrive, or grace expires.
+    4. Odds history & no-downgrade: preserve immutable `early_odds`, update `last_pre_race_odds`
+       and timestamped `odds_snapshots`, and never downgrade live odds to a no-odds run.
     """
     meeting = analyzed.get("meeting") or {}
     m_date = str(meeting.get("date") or "").strip()
@@ -457,7 +845,9 @@ def save_prediction_snapshot(
         return {"saved": False, "reason": "empty_meeting", "meeting_date": m_date}
 
     now_dt = now_hkt or _now_hkt()
+    now_dt = now_dt.astimezone(HKT) if now_dt.tzinfo else now_dt.replace(tzinfo=HKT)
     now_str = _fmt_hkt(now_dt)
+    now_iso = now_dt.isoformat()
 
     settled_rnos: set[int] = set()
     for rec in recent_results or []:
@@ -483,7 +873,10 @@ def save_prediction_snapshot(
             if not existing.get("locked"):
                 existing["locked"] = True
                 for r in existing.get("races") or []:
-                    r["locked"] = True
+                    if not r.get("locked"):
+                        r["locked"] = True
+                        r["lock_reason"] = r.get("lock_reason") or "official_result"
+                        r["locked_at"] = now_str
                 _atomic_write_json(snap_path, existing)
             return {
                 "saved": False,
@@ -509,7 +902,13 @@ def save_prediction_snapshot(
         if r.get("race_no") is not None
     }
     incoming_by_rno: dict[int, dict[str, Any]] = {
-        int(r["race_no"]): _build_race_snapshot_entry(r, captured_at_str=now_str)
+        int(r["race_no"]): _build_race_snapshot_entry(
+            r,
+            captured_at_str=now_str,
+            captured_at_iso=now_iso,
+            meeting_date=m_date,
+            now_dt=now_dt,
+        )
         for r in races
         if r.get("race_no") is not None
     }
@@ -517,6 +916,7 @@ def save_prediction_snapshot(
     merged_races: list[dict[str, Any]] = []
     updated_count = 0
     preserved_count = 0
+    locked_transition_count = 0
     scratched_changed_races: list[int] = []
 
     for rno in sorted(set(existing_by_rno.keys()) | set(incoming_by_rno.keys())):
@@ -524,12 +924,26 @@ def save_prediction_snapshot(
         new_r = incoming_by_rno.get(rno)
 
         if old_r is not None:
-            post_dt = _parse_race_post_dt_hkt(m_date, old_r.get("post_time", ""))
-            is_race_jumped = bool(post_dt and now_dt >= post_dt)
-            is_race_locked = bool(old_r.get("locked")) or (rno in settled_rnos) or is_race_jumped
+            is_race_locked, lock_reason = evaluate_race_lock_state(
+                race_no=rno,
+                meeting_date=m_date,
+                post_time=str(old_r.get("post_time") or (new_r.get("post_time") if new_r else "") or ""),
+                now_dt=now_dt,
+                settled_rnos=settled_rnos,
+                old_r=old_r,
+                new_r=new_r,
+                late_gate_grace_minutes=late_gate_grace_minutes,
+            )
 
             if is_race_locked or new_r is None:
-                old_r["locked"] = True if (is_race_locked or old_r.get("locked")) else False
+                was_locked = bool(old_r.get("locked"))
+                if is_race_locked and not was_locked:
+                    old_r["locked"] = True
+                    old_r["lock_reason"] = lock_reason or "locked"
+                    old_r["locked_at"] = now_str
+                    locked_transition_count += 1
+                else:
+                    old_r["locked"] = was_locked
                 merged_races.append(old_r)
                 preserved_count += 1
                 continue
@@ -540,27 +954,64 @@ def save_prediction_snapshot(
 
             # Rule 4: Never downgrade an existing live-odds snapshot to a no-odds snapshot
             # UNLESS scratchings changed (scratched_hash mismatch forces pre-race refresh).
+            # If only going updated to a real non-placeholder label on an unlocked race during a no-odds run,
+            # preserve live odds & predictions while still recording the going update!
             if old_r.get("live_odds_available") and not new_r.get("live_odds_available") and not scratched_changed:
+                old_g = str(old_r.get("going") or "").strip()
+                new_g = str(new_r.get("going") or "").strip()
+                if new_g and not _is_placeholder_going_str(new_g) and new_g != old_g:
+                    patched = dict(old_r)
+                    patched["going"] = new_g
+                    if new_r.get("going_source"):
+                        patched["going_source"] = new_r["going_source"]
+                    merge_race_going_history(old_r, patched, captured_at_str=now_str)
+                    patched["captured_at"] = now_str
+                    merged_races.append(patched)
+                    updated_count += 1
+                    continue
                 merged_races.append(old_r)
                 preserved_count += 1
                 continue
 
-            # Safe pre-race update (e.g. upgrading pre-odds -> live odds or refreshing on scratching change)
+            # Preserve immutable early_odds, update last_pre_race_odds & odds_snapshots & going_history
+            odds_appended = merge_race_odds_history(old_r, new_r, meeting_date=m_date)
+            going_changed = merge_race_going_history(old_r, new_r, captured_at_str=now_str)
             new_r["first_captured_at"] = old_r.get("first_captured_at") or old_r.get("captured_at") or now_str
             new_r["pre_race_updates"] = int(old_r.get("pre_race_updates") or 0) + 1
+            if lock_reason:
+                new_r["lock_reason"] = lock_reason
             if scratched_changed:
                 new_r["scratched_refresh"] = True
                 scratched_changed_races.append(rno)
+
+            # Skip pure no-op update when odds, going, scratchings, and prediction fields are unchanged
+            if (
+                not odds_appended
+                and not going_changed
+                and not scratched_changed
+                and _race_substantive_signature(old_r) == _race_substantive_signature(new_r)
+            ):
+                merged_races.append(old_r)
+                preserved_count += 1
+                continue
+
             merged_races.append(new_r)
             updated_count += 1
         elif new_r is not None:
-            # New race entry: skip if already settled unless allow_settled_init
-            if (rno in settled_rnos) and not allow_settled_init:
-                continue
-            post_dt = _parse_race_post_dt_hkt(m_date, new_r.get("post_time", ""))
-            if post_dt and now_dt >= post_dt and not allow_settled_init:
-                # Race already started and wasn't captured pre-race -> still avoid post-hoc leak
-                continue
+            # New race entry: evaluate dynamic pool/result-first lock unless allow_settled_init
+            if not allow_settled_init:
+                is_race_locked, _ = evaluate_race_lock_state(
+                    race_no=rno,
+                    meeting_date=m_date,
+                    post_time=str(new_r.get("post_time") or ""),
+                    now_dt=now_dt,
+                    settled_rnos=settled_rnos,
+                    old_r=None,
+                    new_r=new_r,
+                    late_gate_grace_minutes=late_gate_grace_minutes,
+                )
+                if is_race_locked:
+                    continue
             new_r["pre_race_updates"] = 0
             merged_races.append(new_r)
             updated_count += 1
@@ -578,7 +1029,7 @@ def save_prediction_snapshot(
     snapshot_key = build_cache_key(m_date, m_venue_code, meeting_scr_hash)
 
     snapshot_doc: dict[str, Any] = {
-        "snapshot_version": 1,
+        "snapshot_version": 2,
         "snapshot_key": snapshot_key,
         "scratched_hash": meeting_scr_hash,
         "meeting": {
@@ -610,7 +1061,12 @@ def save_prediction_snapshot(
         "races": merged_races,
     }
 
-    if existing is not None and updated_count == 0 and snapshot_doc["locked"] == existing.get("locked"):
+    if (
+        existing is not None
+        and updated_count == 0
+        and locked_transition_count == 0
+        and snapshot_doc["locked"] == existing.get("locked")
+    ):
         return {
             "saved": False,
             "reason": "preserved_existing_snapshot",
@@ -1210,7 +1666,40 @@ def evaluate_post_race_review(
                 day_unsettled_count += 1
                 continue
 
-            sorted_res = sorted(res_rows, key=lambda x: int(x.get("place") or 99))
+            runners_snap = sr.get("runners") or []
+            if not runners_snap:
+                day_unsettled_count += 1
+                continue
+
+            raw_sorted_res = sorted(res_rows, key=lambda x: int(x.get("place") or 99))
+
+            # Map each snapshot runner -> actual result row first so foreign-race / cross-date
+            # contaminated rows (e.g. HKJC LocalResults fallback to prior meeting) are filtered out!
+            matched_rows: dict[int, dict[str, Any]] = {}
+            official_odds_map: dict[int, float] = {}
+            for r in runners_snap:
+                hno = int(r["horse_no"])
+                mrow = _match_result_row(r, raw_sorted_res)
+                if mrow is not None:
+                    matched_rows[hno] = mrow
+                    ow = _safe_float(mrow.get("win_odds"))
+                    if ow is not None and 1.0 < ow < 999.0:
+                        official_odds_map[hno] = ow
+
+            if not matched_rows:
+                day_unsettled_count += 1
+                continue
+
+            # Prefer strictly matched runner result rows (eliminates duplicate place=1 rows from
+            # cross-date pollution while preserving normal synthetic tests where >=3 runners match).
+            if len(matched_rows) >= min(3, len(runners_snap)):
+                sorted_res = sorted(
+                    matched_rows.values(),
+                    key=lambda x: (int(x.get("place") or 99), _norm_name(x.get("horse_name"))),
+                )
+            else:
+                sorted_res = raw_sorted_res
+
             winners = [x for x in sorted_res if int(x.get("place") or 99) == 1]
             if not winners:
                 day_unsettled_count += 1
@@ -1220,27 +1709,6 @@ def evaluate_post_race_review(
             place_spots = 3 if actual_field >= 8 else 2
             top2_rows = [x for x in sorted_res if int(x.get("place") or 99) <= 2]
             top_place_rows = [x for x in sorted_res if int(x.get("place") or 99) <= place_spots]
-
-            runners_snap = sr.get("runners") or []
-            if not runners_snap:
-                day_unsettled_count += 1
-                continue
-
-            # Map each snapshot runner -> actual result row
-            matched_rows: dict[int, dict[str, Any]] = {}
-            official_odds_map: dict[int, float] = {}
-            for r in runners_snap:
-                hno = int(r["horse_no"])
-                mrow = _match_result_row(r, sorted_res)
-                if mrow is not None:
-                    matched_rows[hno] = mrow
-                    ow = _safe_float(mrow.get("win_odds"))
-                    if ow is not None and ow > 1.0:
-                        official_odds_map[hno] = ow
-
-            if not matched_rows:
-                day_unsettled_count += 1
-                continue
 
             # Exclude late-scratched runners (recorded in snapshot or archived scratched_runners.json)
             # that did not actually run (absent from matched_rows) from calibration, legs, top3, and dark_horse.
@@ -1261,13 +1729,18 @@ def evaluate_post_race_review(
             if not active_runners_snap:
                 active_runners_snap = list(runners_snap)
 
-            # Determine pre-race live odds vs official SP fallback for EV calculation
+            # Determine pre-race live odds vs official SP fallback for EV calculation.
+            # Guard against HKJC unopened-pool sentinel odds (>= 999.0) or sparse pools (<50% coverage /
+            # broken overround <0.50) which previously caused +4600%~+17800% EV anomalies.
             pre_race_odds_map = {
                 int(r["horse_no"]): float(r["live_win_odds"])
                 for r in active_runners_snap
-                if _safe_float(r.get("live_win_odds")) and float(r["live_win_odds"]) > 1.0
+                if _safe_float(r.get("live_win_odds")) is not None and 1.01 <= float(r["live_win_odds"]) < 999.0
             }
-            use_pre_race_odds = len(pre_race_odds_map) >= 2
+            min_pre_coverage = max(2, int(len(active_runners_snap) * 0.5)) if len(active_runners_snap) >= 4 else 2
+            pre_overround = sum(1.0 / o for o in pre_race_odds_map.values()) if pre_race_odds_map else 0.0
+            pre_overround_ok = True if len(pre_race_odds_map) < 4 else (pre_overround >= 0.50)
+            use_pre_race_odds = len(pre_race_odds_map) >= min_pre_coverage and pre_overround_ok
             eval_odds_map = pre_race_odds_map if use_pre_race_odds else official_odds_map
             odds_source = "pre_race_live" if use_pre_race_odds else ("official_sp_fallback" if len(official_odds_map) >= 2 else "no_odds")
             day_odds_sources.add(odds_source)
@@ -1556,15 +2029,23 @@ def evaluate_post_race_review(
             ]
 
             bk_hno_int = int(bk["horse_no"]) if bk.get("horse_no") is not None else None
-            bk_ev_eff = bk.get("ev")
-            if bk_ev_eff is None and bk_hno_int is not None and bk_hno_int in blended_map:
+            bk_pre_odd = (
+                pre_race_odds_map.get(bk_hno_int)
+                if (use_pre_race_odds and bk_hno_int is not None)
+                else None
+            )
+            if use_pre_race_odds and bk.get("ev") is not None and bk_pre_odd is not None:
+                bk_ev_eff = bk.get("ev")
+            elif bk_hno_int is not None and bk_hno_int in blended_map:
                 bk_ev_eff = blended_map[bk_hno_int]["ev"]
+            else:
+                bk_ev_eff = None
 
             if bk and (bk.get("is_overbet_no_edge") or bk.get("gate_status") == "OVERBET_NO_EDGE"):
                 cum_overbet_gate_blocked += 1
                 day_overbet_gate_blocked += 1
 
-            bk_eval_odd = eval_odds_map.get(bk_hno_int) if bk_hno_int is not None else _safe_float(bk.get("live_win_odds"))
+            bk_eval_odd = eval_odds_map.get(bk_hno_int) if bk_hno_int is not None else bk_pre_odd
             hot_loss = classify_hot_banker_loss_causes(
                 sr,
                 bk,
@@ -1607,10 +2088,18 @@ def evaluate_post_race_review(
                     "banker": {
                         "horse_no": bk.get("horse_no"),
                         "horse_name": bk.get("horse_name", ""),
-                        "win_prob": bk.get("blended_win_prob") if bk.get("blended_win_prob") is not None else bk.get("win_prob"),
-                        "place_prob": bk.get("blended_place_prob") if bk.get("blended_place_prob") is not None else bk.get("place_prob"),
+                        "win_prob": (
+                            bk.get("blended_win_prob")
+                            if (use_pre_race_odds and bk.get("blended_win_prob") is not None)
+                            else bk.get("win_prob")
+                        ),
+                        "place_prob": (
+                            bk.get("blended_place_prob")
+                            if (use_pre_race_odds and bk.get("blended_place_prob") is not None)
+                            else bk.get("place_prob")
+                        ),
                         "fair_win_odds": bk.get("fair_win_odds"),
-                        "pre_race_odds": bk.get("live_win_odds"),
+                        "pre_race_odds": bk_pre_odd,
                         "official_odds": bk_actual_odds,
                         "ev": round(float(bk_ev_eff), 4) if bk_ev_eff is not None else None,
                         "actual_place": bk_actual_place,

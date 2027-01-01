@@ -108,6 +108,16 @@ def _is_empty_or_dash_odd(val: Any) -> bool:
     return s in ("", "-", "---", "N/A", "NULL")
 
 
+def _is_sentinel_unopened_odd(val: Any) -> bool:
+    """Return True if HKJC GraphQL returned its unopened/zero-bet sentinel odd (>= 999)."""
+    if val is None:
+        return False
+    try:
+        return float(str(val).strip()) >= 999.0
+    except Exception:
+        return False
+
+
 def _safe_odd(val: Any) -> float | None:
     if val is None:
         return None
@@ -116,7 +126,8 @@ def _safe_odd(val: Any) -> float | None:
         return None
     try:
         f = float(s)
-        return round(f, 2) if 1.01 <= f <= 999.0 else None
+        # HKJC uses 999 / 999.0 as sentinel for horses with zero bets in an unopened pool
+        return round(f, 2) if 1.01 <= f < 999.0 else None
     except Exception:
         return None
 
@@ -165,6 +176,7 @@ def parse_race_pm_pools(raw_resp: dict[str, Any], race_no: int) -> dict[str, Any
     empty_win_candidates: set[int] = set()
     scratched_reasons: dict[int, str] = {}
     win_nodes_seen: set[int] = set()
+    sentinel_999_nos: set[int] = set()
     sell_status = ""
     pool_status = ""
     updated_at = ""
@@ -194,6 +206,9 @@ def parse_race_pm_pools(raw_resp: dict[str, Any], race_no: int) -> dict[str, Any
                 if ot == "WIN":
                     win_nodes_seen.add(hno)
                 raw_val = node.get("oddsValue")
+                if _is_sentinel_unopened_odd(raw_val):
+                    sentinel_999_nos.add(hno)
+                    continue
                 odd = _safe_odd(raw_val)
                 if odd is None:
                     if (
@@ -253,8 +268,8 @@ def parse_race_pm_pools(raw_resp: dict[str, Any], race_no: int) -> dict[str, Any
 
     pool_is_open = (
         len(win_odds) >= 2
-        or sell_status.upper() in ("SELLING", "SELLINGSTARTED", "OPEN")
-        or pool_status.upper() in ("SELLINGSTARTED", "OPEN")
+        or sell_status.upper() in ("SELLING", "SELLINGSTARTED", "START_SELL", "STARTSELL", "OPEN")
+        or pool_status.upper() in ("SELLINGSTARTED", "START_SELL", "STARTSELL", "OPEN")
     )
     scratched_set = set(explicit_scratched)
     if pool_is_open:
@@ -269,21 +284,28 @@ def parse_race_pm_pools(raw_resp: dict[str, Any], race_no: int) -> dict[str, Any
 
     scratched_nos = sorted(scratched_set)
     win_overround = round(sum(1.0 / o for o in win_odds.values()), 4) if len(win_odds) >= 4 else None
+    # Require genuine pool coverage (at least 50% of active non-scratched nodes have real <999 odds)
+    # so unopened pools filled with HKJC '999' sentinels are never treated as live odds.
+    active_win_nodes_cnt = max(0, len(win_nodes_seen - scratched_set))
+    min_required_valid = max(2, int(active_win_nodes_cnt * 0.5)) if active_win_nodes_cnt >= 4 else 2
+    pool_valid_overround = True if len(win_odds) < 4 else (win_overround is not None and win_overround >= 0.50)
+    is_available = len(win_odds) >= min_required_valid and pool_valid_overround
     return {
         "race_no": race_no,
-        "available": len(win_odds) >= 2,
+        "available": is_available,
         "pool_status": pool_status,
         "sell_status": sell_status,
         "updated_at": updated_at,
         "win_overround": win_overround,
-        "win_odds": win_odds,
-        "place_odds": place_odds,
-        "hot_favs": sorted(set(hot_favs)),
-        "odds_drops": odds_drops,
+        "win_odds": win_odds if is_available else {},
+        "place_odds": place_odds if is_available else {},
+        "hot_favs": sorted(set(hot_favs)) if is_available else [],
+        "odds_drops": odds_drops if is_available else {},
         "scratched_nos": scratched_nos,
         "scratched_reasons": {str(k): v for k, v in scratched_reasons.items()},
         "scratched_hash": compute_scratched_hash({race_no: scratched_nos}),
         "win_nodes_seen": sorted(win_nodes_seen),
+        "sentinel_999_nos": sorted(sentinel_999_nos),
     }
 
 
@@ -472,6 +494,7 @@ def enrich_meeting_with_live_odds(
             race["live_odds_meta"] = {
                 "available": False,
                 "sell_status": (r_odds or {}).get("sell_status", ""),
+                "pool_status": (r_odds or {}).get("pool_status", ""),
                 "updated_at": (r_odds or {}).get("updated_at", ""),
                 "scratched_nos": race.get("scratched_nos", []),
                 "scratched_hash": race.get("scratched_hash", compute_scratched_hash({})),
@@ -488,11 +511,12 @@ def enrich_meeting_with_live_odds(
 
         # Detect runners absent from an open selling WIN & PLA pool (e.g. HKJC dropped their oddsNode)
         all_runners = race.get("runners", [])
+        sentinel_999_set = {int(x) for x in (r_odds.get("sentinel_999_nos") or []) if int(x) > 0}
         inferred_scr: set[int] = set()
-        if sell_st in ("SELLING", "SELLINGSTARTED", "OPEN") and len(win_map) >= max(4, int(len(all_runners) * 0.6)):
+        if sell_st in ("SELLING", "SELLINGSTARTED", "START_SELL", "STARTSELL", "OPEN") and len(win_map) >= max(4, int(len(all_runners) * 0.6)):
             for r in all_runners:
                 hno = int(r["horse_no"])
-                if hno not in win_map and hno not in pla_map:
+                if hno not in win_map and hno not in pla_map and hno not in sentinel_999_set:
                     inferred_scr.add(hno)
                     scr_reasons.setdefault(hno, "馬會實盤獨贏／位置池停售或退出")
 
@@ -534,6 +558,7 @@ def enrich_meeting_with_live_odds(
             race["live_odds_meta"] = {
                 "available": False,
                 "sell_status": r_odds.get("sell_status", ""),
+                "pool_status": r_odds.get("pool_status", ""),
                 "updated_at": r_odds.get("updated_at", ""),
                 "scratched_nos": race.get("scratched_nos", []),
                 "scratched_hash": race.get("scratched_hash", compute_scratched_hash({})),
@@ -826,10 +851,13 @@ def enrich_meeting_with_live_odds(
         race["live_odds_meta"] = {
             "available": True,
             "sell_status": r_odds.get("sell_status", ""),
+            "pool_status": r_odds.get("pool_status", ""),
             "updated_at": r_odds.get("updated_at", ""),
             "win_overround": round(sum(1.0 / o for o in win_map.values()), 4) if len(win_map) >= 4 else r_odds.get("win_overround"),
             "win_odds": {str(k): v for k, v in win_map.items()},
             "place_odds": {str(k): v for k, v in pla_map.items()},
+            "hot_favs": sorted(hot_set),
+            "odds_drops": {str(k): v for k, v in drop_map.items()},
             "scratched_nos": race.get("scratched_nos", []),
             "scratched_hash": race.get("scratched_hash", compute_scratched_hash({})),
             "value_horses": race_value_horses[:3],
