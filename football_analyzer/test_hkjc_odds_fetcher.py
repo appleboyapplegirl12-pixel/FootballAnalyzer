@@ -13,12 +13,14 @@ if str(BASE_DIR) not in sys.path:
 
 from hkjc_odds_fetcher import (
     HKJCFootballClient,
+    detect_gender,
     devig_selection_odds,
     evaluate_hkjc_match_with_analysis,
     extract_hkjc_fixture_odds,
     parse_hkjc_line_condition,
     parse_hkjc_match_pools,
     resolve_hkjc_league,
+    resolve_hkjc_league_with_gender,
     resolve_hkjc_team_name,
     run_dry_run_demo,
 )
@@ -472,6 +474,202 @@ class TestHKJCClientBatchRetryAndGuardrails(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(len(res["matches"]), 1)
         self.assertIn("HAD", res["matches"][0]["pools"])
+
+    def test_reject_womens_youth_and_inplay_matches(self) -> None:
+        # Women's & youth tournaments must NEVER map onto senior men's leagues
+        self.assertIsNone(
+            resolve_hkjc_league({"code": "ALW", "name_en": "A-League Women", "name_ch": "澳洲女子職業聯賽"})
+        )
+        self.assertIsNone(
+            resolve_hkjc_league({"code": "WSL", "name_en": "Women's Super League", "name_ch": "英格蘭女子超級聯賽"})
+        )
+        self.assertEqual(
+            resolve_hkjc_league({"code": "AL", "name_en": "A-League", "name_ch": "澳洲職業聯賽"}),
+            "AUS",
+        )
+
+        # Women's & youth team names must NEVER fuzzy-match senior men's clubs
+        known = {"Sydney FC", "Brisbane Roar FC", "Western Sydney Wanderers FC"}
+        self.assertEqual(resolve_hkjc_team_name({"name_en": "Sydney FC (W)", "name_ch": "FC悉尼女足"}, known), "")
+        self.assertEqual(resolve_hkjc_team_name({"name_en": "Brisbane Roar Women", "name_ch": "布里斯班獅吼女足"}, known), "")
+        self.assertEqual(resolve_hkjc_team_name({"name_en": "Sydney FC", "name_ch": "FC悉尼"}, known), "Sydney FC")
+
+        # In-play match (running score or inplay pools) must be excluded by default
+        raw_inplay = {
+            "id": "M_LIVE",
+            "status": "InPlay",
+            "kickOffTime": "2027-01-02T11:15:00+08:00",
+            "tournament": {"code": "AL", "name_ch": "澳洲職業聯賽"},
+            "homeTeam": {"name_ch": "FC悉尼", "name_en": "Sydney FC"},
+            "awayTeam": {"name_ch": "布里斯班獅吼", "name_en": "Brisbane Roar"},
+            "runningResult": {"homeScore": 0, "awayScore": 0},
+            "foPools": [
+                {
+                    "oddsType": "FHA",
+                    "status": "SELL",
+                    "inplay": True,
+                    "lines": [
+                        {
+                            "lineId": "1",
+                            "status": "SELL",
+                            "condition": "",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "7.15"},
+                                {"str": "D", "status": "SELL", "currentOdds": "1.08"},
+                                {"str": "A", "status": "SELL", "currentOdds": "11.0"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        pm_live = parse_hkjc_match_pools(raw_inplay)
+        self.assertTrue(pm_live["is_inplay"])
+        self.assertEqual(pm_live["pools"], {})
+        self.assertEqual(extract_hkjc_fixture_odds(pm_live), {})
+
+    def test_aus_same_day_mens_vs_womens_collision_hard_isolation(self) -> None:
+        # 1. Explicit gender classification
+        self.assertEqual(detect_gender("女子澳洲職業聯賽"), "female")
+        self.assertEqual(detect_gender("ALW", "A-League Women"), "female")
+        self.assertEqual(detect_gender("FC悉尼女足"), "female")
+        self.assertEqual(detect_gender("Sydney FC (W)"), "female")
+        self.assertEqual(detect_gender("男子足球"), "male")
+        self.assertEqual(detect_gender("FC悉尼"), "unknown")
+
+        self.assertEqual(
+            resolve_hkjc_league_with_gender({"code": "ALW", "name_en": "A-League Women", "name_ch": "女子澳洲職業聯賽"}),
+            (None, "female"),
+        )
+        self.assertEqual(
+            resolve_hkjc_league_with_gender({"code": "AL", "name_en": "A-League", "name_ch": "澳洲職業聯賽"}),
+            ("AUS", "male"),
+        )
+
+        # 2. Same-day double-header (2027-01-02): Women's match & Men's match both returned by HKJC
+        womens_same_day_prematch = {
+            "id": "M_AUS_W_20270102",
+            "status": "Defined",
+            "kickOffTime": "2027-01-02T11:15:00+08:00",
+            # Even if tournament metadata omitted Women, female team names must STILL trigger hard-isolation!
+            "tournament": {"code": "AL", "name_en": "A-League", "name_ch": "澳洲職業聯賽"},
+            "homeTeam": {"name_ch": "FC悉尼女足", "name_en": "Sydney FC (W)"},
+            "awayTeam": {"name_ch": "布里斯班獅吼女足", "name_en": "Brisbane Roar (W)"},
+            "foPools": [
+                {
+                    "oddsType": "HAD",
+                    "status": "SELL",
+                    "inplay": False,
+                    "lines": [
+                        {
+                            "lineId": "1",
+                            "status": "SELL",
+                            "condition": "",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "2.01"},
+                                {"str": "D", "status": "SELL", "currentOdds": "2.76"},
+                                {"str": "A", "status": "SELL", "currentOdds": "3.50"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        mens_same_day_prematch = {
+            "id": "M_AUS_M_20270102",
+            "status": "Defined",
+            "kickOffTime": "2027-01-02T16:40:00+08:00",
+            "tournament": {"code": "AL", "name_en": "A-League", "name_ch": "澳洲職業聯賽"},
+            "homeTeam": {"name_ch": "FC悉尼", "name_en": "Sydney FC"},
+            "awayTeam": {"name_ch": "布里斯班獅吼", "name_en": "Brisbane Roar"},
+            "foPools": [
+                {
+                    "oddsType": "HAD",
+                    "status": "SELL",
+                    "inplay": False,
+                    "lines": [
+                        {
+                            "lineId": "1",
+                            "status": "SELL",
+                            "condition": "",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "1.54"},
+                                {"str": "D", "status": "SELL", "currentOdds": "3.75"},
+                                {"str": "A", "status": "SELL", "currentOdds": "4.60"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "oddsType": "FHA",
+                    "status": "SELL",
+                    "inplay": False,
+                    "lines": [
+                        {
+                            "lineId": "2",
+                            "status": "SELL",
+                            "condition": "",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "2.00"},
+                                {"str": "D", "status": "SELL", "currentOdds": "2.28"},
+                                {"str": "A", "status": "SELL", "currentOdds": "4.85"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "oddsType": "HDC",
+                    "status": "SELL",
+                    "inplay": False,
+                    "lines": [
+                        {
+                            "lineId": "3",
+                            "status": "SELL",
+                            "condition": "-0.5/-1.0",
+                            "main": True,
+                            "combinations": [
+                                {"str": "H", "status": "SELL", "currentOdds": "1.82"},
+                                {"str": "A", "status": "SELL", "currentOdds": "1.95"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        }
+
+        pm_w = parse_hkjc_match_pools(womens_same_day_prematch)
+        self.assertEqual(pm_w["gender"], "female")
+        self.assertIsNone(pm_w["league"])
+
+        pm_m = parse_hkjc_match_pools(mens_same_day_prematch)
+        self.assertEqual(pm_m["gender"], "male")
+        self.assertEqual(pm_m["league"], "AUS")
+        self.assertFalse(pm_m["is_inplay"])
+
+        # Simulate overlay matching onto men's AUS fixture table: Women's match MUST be skipped
+        known = {"Sydney FC", "Brisbane Roar FC"}
+        merged = {("AUS", "Sydney FC", "Brisbane Roar FC"): {"gender": "male"}}
+        for pm in (pm_w, pm_m):
+            if pm.get("is_inplay") or pm.get("gender") == "female":
+                continue
+            lg = pm.get("league")
+            if lg != "AUS":
+                continue
+            h = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known, expected_gender="male")
+            a = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known, expected_gender="male")
+            if (lg, h, a) in merged:
+                merged[(lg, h, a)].update(extract_hkjc_fixture_odds(pm))
+
+        res_fx = merged[("AUS", "Sydney FC", "Brisbane Roar FC")]
+        self.assertAlmostEqual(res_fx["odds_h"], 1.54)
+        self.assertAlmostEqual(res_fx["odds_d"], 3.75)
+        self.assertAlmostEqual(res_fx["odds_a"], 4.60)
+        self.assertAlmostEqual(res_fx["odds_ht_h"], 2.00)
+        self.assertAlmostEqual(res_fx["ah_line"], -0.75)
 
 
 if __name__ == "__main__":

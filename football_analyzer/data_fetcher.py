@@ -864,19 +864,26 @@ def refresh_all_data(leagues: list[str] | None = None) -> dict[str, Any]:
             for flg, fh, fa in merged.keys():
                 fx_teams_by_lg.setdefault(flg, set()).update([fh, fa])
             for pm in hkjc_res["matches"]:
+                if pm.get("is_inplay") or pm.get("gender") == "female":
+                    continue
                 lg = pm.get("league")
                 if not lg or lg not in LEAGUES:
                     continue
                 known = known_teams_by_league.get(lg, set()) | fx_teams_by_lg.get(lg, set())
-                home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known)
-                away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known)
+                home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known, expected_gender="male")
+                away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known, expected_gender="male")
+                if not home or not away:
+                    continue
                 key = (lg, home, away)
                 if key not in merged:
+                    continue
+                target_fx = merged[key]
+                if target_fx.get("gender", "male") != "male":
                     continue
                 flat_odds = extract_hkjc_fixture_odds(pm)
                 if not flat_odds:
                     continue
-                target_fx = merged[key]
+                target_fx["gender"] = "male"
                 for field, val in flat_odds.items():
                     if val is not None:
                         target_fx[field] = val

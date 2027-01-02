@@ -216,6 +216,7 @@ def build_snapshot(include_backtests: bool = True) -> dict[str, Any]:
         item_obj = {
             "league": lg,
             "league_zh": LEAGUES.get(lg, {}).get("name_zh", lg),
+            "gender": fx.get("gender") or "male",
             "date": fx.get("date", ""),
             "time": fx.get("time", ""),
             "source": fx.get("source", ""),

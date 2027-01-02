@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Football Quant Analyzer — 足球自動分析與回測系統</title>
-  <link rel="stylesheet" href="static/styles.css?v=14" />
+  <link rel="stylesheet" href="static/styles.css?v=15" />
 </head>
 <body>
   <header class="topbar">
@@ -182,6 +182,7 @@
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input id="screenshot-input" type="file" accept="image/*" style="display:none;" onchange="handleScreenshotUpload(event)" />
             <button id="btn-scan-shot" type="button" class="btn btn-primary btn-sm" onclick="triggerScreenshotPicker()">📸 上載馬會截圖自動填表</button>
+            <button type="button" class="btn btn-sm" onclick="clearAnalyzerOddsFields({ notify: true })" title="清空所有盤口賠率欄位">🗑️ 清空賠率</button>
             <button type="button" class="btn btn-sm" onclick="toggleApiKeyBox()">🔑 <span id="or-key-badge">設定免費 Key</span></button>
           </div>
         </div>
@@ -199,7 +200,7 @@
         <div class="filter-bar" style="margin-bottom:0; border:none; padding:0; background:transparent;">
           <div class="field">
             <label>聯賽</label>
-            <select id="an-league" onchange="loadAnalyzerTeams()">
+            <select id="an-league" onchange="onAnalyzerLeagueChange()">
               <optgroup label="歐洲主流聯賽">
                 <option value="E0">英超 (E0)</option>
                 <option value="SP1">西甲 (SP1)</option>
@@ -503,6 +504,6 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="static/app.js?v=17"></script>
+  <script src="static/app.js?v=19"></script>
 </body>
 </html>

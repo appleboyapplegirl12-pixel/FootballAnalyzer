@@ -228,10 +228,89 @@ def parse_hkjc_line_condition(condition: Any) -> float | None:
         return None
 
 
-def resolve_hkjc_league(tournament: dict[str, Any] | None) -> str | None:
-    """Map HKJC tournament metadata to FootballAnalyzer canonical league code."""
+_FEMALE_ZH_RE = re.compile(r"(女足|女子|女聯|女盃|女超)")
+_FEMALE_EN_RE = re.compile(
+    r"(\(\s*w\s*\)|\b(?:women|women's|womens|ladies|female|girls|alw|wsl|uwcl|nwsl|w-league)\b)",
+    re.IGNORECASE,
+)
+_MALE_ZH_RE = re.compile(r"(男足|男子)")
+_MALE_EN_RE = re.compile(r"(\(\s*m\s*\)|\b(?:men|men's|mens)\b)", re.IGNORECASE)
+_YOUTH_RESERVE_ZH_RE = re.compile(r"(青年|預備組|後備)")
+_YOUTH_RESERVE_EN_RE = re.compile(
+    r"\b(?:u-?1[7-9]|u-?2[0-3]|youth|reserves?|b\s*team)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_gender(*texts: Any) -> str:
+    """
+    Classify competition / team gender from one or more labels:
+      - 'female'  : contains any women's marker ('女足', '女子', 'Women', 'ALW', '(W)', etc.)
+      - 'male'    : contains explicit men's marker ('男足', '男子', 'Men', '(M)')
+      - 'unknown' : no explicit gender marker
+    Female markers always take highest precedence to enforce strict gender hard-isolation.
+    """
+    found_male = False
+    for raw in texts:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        if _FEMALE_ZH_RE.search(s) or _FEMALE_EN_RE.search(s):
+            return "female"
+        if _MALE_ZH_RE.search(s) or _MALE_EN_RE.search(s):
+            found_male = True
+    return "male" if found_male else "unknown"
+
+
+def _is_youth_or_reserve_label(text: Any) -> bool:
+    """Return True for youth (U17–U23) or reserve competitions/teams."""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    return bool(_YOUTH_RESERVE_ZH_RE.search(s) or _YOUTH_RESERVE_EN_RE.search(s))
+
+
+def _is_non_senior_mens_label(text: Any) -> bool:
+    """Return True for women's, youth (U17–U23), or reserve competitions/teams."""
+    return detect_gender(text) == "female" or _is_youth_or_reserve_label(text)
+
+
+def _is_match_inplay(raw_match: dict[str, Any]) -> bool:
+    """Detect whether an HKJC GraphQL match node is already in-play / finished."""
+    status = str(raw_match.get("status") or "").strip().upper()
+    if any(tok in status for tok in ("INPLAY", "IN_PLAY", "LIVE", "CLOSED", "COMPLETED", "RESULT")):
+        return True
+    rr = raw_match.get("runningResult")
+    if isinstance(rr, dict) and (rr.get("homeScore") is not None or rr.get("awayScore") is not None):
+        return True
+    fo_pools = raw_match.get("foPools") or []
+    if fo_pools and all(isinstance(p, dict) and p.get("inplay") is True for p in fo_pools):
+        return True
+    return False
+
+
+def resolve_hkjc_league_with_gender(tournament: dict[str, Any] | None) -> tuple[str | None, str]:
+    """
+    Map HKJC tournament metadata to `(canonical_league_code, gender)`.
+    Strict gender hard-isolation:
+      - Any female tournament ('女足'/'女子'/'Women'/'ALW'/'(W)') returns `(None, 'female')`
+        and NEVER falls back to a men's league code (e.g. 'AUS').
+      - Matched senior men's leagues return `(league_code, 'male')`.
+    """
     if not isinstance(tournament, dict):
-        return None
+        return None, "unknown"
+    raw_fields = [
+        tournament.get("code"),
+        tournament.get("name_ch"),
+        tournament.get("shortName_ch"),
+        tournament.get("name_en"),
+        tournament.get("shortName_en"),
+    ]
+    tourn_gender = detect_gender(*raw_fields)
+    if tourn_gender == "female":
+        return None, "female"
+    if any(_is_youth_or_reserve_label(fld) for fld in raw_fields):
+        return None, "unknown"
     candidates = [
         str(tournament.get("code") or "").strip().upper(),
         str(tournament.get("name_ch") or "").strip(),
@@ -242,15 +321,21 @@ def resolve_hkjc_league(tournament: dict[str, Any] | None) -> str | None:
     # 1. Exact match first (highest precision)
     for cand in candidates:
         if cand and cand in HKJC_TOURNAMENT_MAP:
-            return HKJC_TOURNAMENT_MAP[cand]
+            return HKJC_TOURNAMENT_MAP[cand], "male"
     # 2. Specific tournament phrase contained inside candidate (avoid generic 'CUP' matching 'FA CUP')
     for cand in candidates:
         if not cand or cand in ("CUP", "盃賽", "LEAGUE"):
             continue
         for k, v in HKJC_TOURNAMENT_MAP.items():
             if len(k) >= 4 and k in cand:
-                return v
-    return None
+                return v, "male"
+    return None, tourn_gender
+
+
+def resolve_hkjc_league(tournament: dict[str, Any] | None) -> str | None:
+    """Map HKJC tournament metadata to FootballAnalyzer canonical men's league code."""
+    league_code, _ = resolve_hkjc_league_with_gender(tournament)
+    return league_code
 
 
 def _fold_text(s: str) -> str:
@@ -263,12 +348,25 @@ def _fold_text(s: str) -> str:
 def resolve_hkjc_team_name(
     team_obj: dict[str, Any] | None,
     known_teams: set[str] | None = None,
+    expected_gender: str = "male",
 ) -> str:
-    """Resolve HKJC team object (`name_ch`, `name_en`) to canonical FootballAnalyzer team name."""
+    """
+    Resolve HKJC team object (`name_ch`, `name_en`) to canonical FootballAnalyzer team name.
+    Strict gender hard-isolation:
+      - Any female team ('FC悉尼女足', 'Sydney FC (W)', 'Brisbane Roar Women', etc.) NEVER falls
+        back to a men's team name when `expected_gender != 'female'` (returns '').
+    """
     if not isinstance(team_obj, dict):
         return ""
     name_ch = str(team_obj.get("name_ch") or "").strip()
     name_en = str(team_obj.get("name_en") or "").strip()
+    team_gender = detect_gender(name_ch, name_en)
+    if team_gender == "female" and expected_gender != "female":
+        return ""
+    if expected_gender == "female" and team_gender == "male":
+        return ""
+    if expected_gender == "male" and (_is_youth_or_reserve_label(name_ch) or _is_youth_or_reserve_label(name_en)):
+        return ""
     folded_known = {_fold_text(kt): kt for kt in (known_teams or set())}
 
     # 1. Exact HKJC Chinese match via TEAM_ZH inverse map
@@ -375,10 +473,12 @@ def _normalize_selection_code(odds_type: str, raw_str: str) -> str:
     return s
 
 
-def parse_hkjc_match_pools(raw_match: dict[str, Any]) -> dict[str, Any]:
+def parse_hkjc_match_pools(raw_match: dict[str, Any], include_inplay: bool = False) -> dict[str, Any]:
     """
     Parse one raw HKJC GraphQL match node into normalized metadata and de-vigged per-line pools.
     Supports both nested `foPools -> lines -> combinations` and flat `foPools -> combinations` shapes.
+    By default (`include_inplay=False`), skips in-play/live odds so pre-match fixtures are never
+    polluted by live in-play odds (e.g. 40th-minute 0-0 HT Draw 1.08).
     """
     match_id = str(raw_match.get("id") or raw_match.get("matchId") or "")
     front_id = str(raw_match.get("frontEndId") or "")
@@ -386,13 +486,26 @@ def parse_hkjc_match_pools(raw_match: dict[str, Any]) -> dict[str, Any]:
     tourn = raw_match.get("tournament") or {}
     home_obj = raw_match.get("homeTeam") or {}
     away_obj = raw_match.get("awayTeam") or {}
-    league_code = resolve_hkjc_league(tourn)
+    league_code, tourn_gender = resolve_hkjc_league_with_gender(tourn)
+    home_gender = detect_gender(home_obj.get("name_ch"), home_obj.get("name_en"))
+    away_gender = detect_gender(away_obj.get("name_ch"), away_obj.get("name_en"))
+    if "female" in (tourn_gender, home_gender, away_gender):
+        match_gender = "female"
+        # Strict hard-isolation: a match with any female team/tournament marker must NEVER map to a men's league
+        league_code = None
+    elif league_code is not None or "male" in (tourn_gender, home_gender, away_gender):
+        match_gender = "male"
+    else:
+        match_gender = "unknown"
+    is_inplay = _is_match_inplay(raw_match)
 
     pools_out: dict[str, list[dict[str, Any]]] = {}
-    fo_pools = raw_match.get("foPools") or raw_match.get("odds") or []
+    fo_pools = [] if (is_inplay and not include_inplay) else (raw_match.get("foPools") or raw_match.get("odds") or [])
 
     for pool in fo_pools:
         if not isinstance(pool, dict):
+            continue
+        if not include_inplay and pool.get("inplay") is True:
             continue
         ot = str(pool.get("oddsType") or "").strip().upper()
         if not ot:
@@ -467,6 +580,8 @@ def parse_hkjc_match_pools(raw_match: dict[str, Any]) -> dict[str, Any]:
         "date": date_str,
         "time": time_str,
         "status": str(raw_match.get("status") or ""),
+        "is_inplay": is_inplay,
+        "gender": match_gender,
         "league": league_code,
         "tournament_code": str(tourn.get("code") or ""),
         "tournament_zh": str(tourn.get("name_ch") or tourn.get("name_en") or ""),
@@ -1336,6 +1451,8 @@ def run_hkjc_live_scan(
     results: list[dict[str, Any]] = []
 
     for pm in fetched["matches"]:
+        if pm.get("is_inplay") or pm.get("gender") == "female":
+            continue
         lg = pm.get("league")
         if not lg or lg not in LEAGUES:
             continue
@@ -1347,8 +1464,8 @@ def run_hkjc_live_scan(
             known_by_league[lg] = set(analyzers[lg].teams)
 
         known = known_by_league.get(lg, set())
-        home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known)
-        away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known)
+        home = resolve_hkjc_team_name(pm.get("home_team_obj"), known_teams=known, expected_gender="male")
+        away = resolve_hkjc_team_name(pm.get("away_team_obj"), known_teams=known, expected_gender="male")
         if not home or not away or home not in known or away not in known:
             continue
 

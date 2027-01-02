@@ -118,6 +118,20 @@ async function detectAndInitMode(bustCache = false) {
     throw new Error("無法載入雲端數據快照 (data/snapshot.json)");
   }
   STATIC_SNAPSHOT = await resp.json();
+  // Strict gender hard-isolation on cloud snapshot sync: drop any fixture whose detected gender
+  // conflicts with its league's expected gender (e.g. female match leaking into men's AUS league).
+  if (Array.isArray(STATIC_SNAPSHOT?.fixtures)) {
+    const beforeCnt = STATIC_SNAPSHOT.fixtures.length;
+    STATIC_SNAPSHOT.fixtures = STATIC_SNAPSHOT.fixtures.filter((fx) => {
+      const expG = getLeagueExpectedGenderJS(fx?.league);
+      const actG = detectFixtureGenderJS(fx);
+      return isGenderCompatibleJS(expG, actG);
+    });
+    const blockedCnt = beforeCnt - STATIC_SNAPSHOT.fixtures.length;
+    if (blockedCnt > 0) {
+      showToast(`🚫 雲端快照已攔截 ${blockedCnt} 場性別不符賽事（防女足／男足錯配）`, 4200);
+    }
+  }
   applyStaticModeUI();
   return STATIC_SNAPSHOT.status;
 }
@@ -1893,7 +1907,27 @@ async function openFixtureByIdx(idx) {
   const item = CURRENT_FIXTURES[idx];
   if (!item) return;
   const an = item.analysis;
+
+  // Strict gender hard-isolation BEFORE touching or overwriting ANY form field
+  const expectedGender = getLeagueExpectedGenderJS(item.league);
+  const itemGender = detectFixtureGenderJS(item);
+  if (!isGenderCompatibleJS(expectedGender, itemGender)) {
+    const matchDesc = `${zhTeam(an?.home_team) || an?.home_team || "?"} vs ${zhTeam(an?.away_team) || an?.away_team || "?"}`;
+    const msg = `🚫 性別不符已阻擋載入：偵測到「${matchDesc}」為女子賽事，與男足聯賽（${item.league || "?"}）不符，已保留既有表單數值且不覆蓋！`;
+    const bar = document.getElementById("scan-status-bar");
+    if (bar) {
+      bar.style.display = "block";
+      bar.dataset.source = "gender-block";
+      bar.style.background = "var(--rose-bg)";
+      bar.style.color = "var(--rose)";
+      bar.textContent = msg;
+    }
+    showToast(msg, 5000);
+    return;
+  }
+
   switchTab("analyzer");
+  clearAnalyzerOddsFields();
   document.getElementById("an-league").value = item.league;
   await loadAnalyzerTeams(an.home_team, an.away_team);
   document.getElementById("an-odd-h").value = item.odds?.H || "";
@@ -1958,6 +1992,11 @@ async function openFixtureByIdx(idx) {
   if (htOEl) htOEl.value = item.odds?.HT_O || "";
   if (htUEl) htUEl.value = item.odds?.HT_U || "";
   await runMatchAnalysis();
+}
+
+async function onAnalyzerLeagueChange() {
+  clearAnalyzerOddsFields();
+  await loadAnalyzerTeams();
 }
 
 /* ---------------- Tab 2: Custom Matchup Analyzer ---------------- */
@@ -2030,6 +2069,27 @@ async function runMatchAnalysis() {
       htO: parseOptOdd(document.getElementById("an-odd-ht-o")?.value),
       htU: parseOptOdd(document.getElementById("an-odd-ht-u")?.value),
     };
+
+    // Run non-blocking numeric sanity check on current form odds so abnormal/in-play values are always surfaced
+    const formCheck = validateOddsSanity(readCurrentFormOdds());
+    applyFieldValidationHighlights(formCheck);
+    const bar = document.getElementById("scan-status-bar");
+    if (bar && (formCheck.errors.length || formCheck.warnings.length) && bar.dataset.source !== "ocr") {
+      bar.style.display = "block";
+      bar.dataset.source = "form-check";
+      if (formCheck.errors.length) {
+        bar.style.background = "var(--rose-bg)";
+        bar.style.color = "var(--rose)";
+        bar.textContent = `⚠️ 賠率合理性異常警示（請手動核對標紅欄位）：\n• ${[...formCheck.errors, ...formCheck.warnings].join("\n• ")}`;
+      } else {
+        bar.style.background = "var(--amber-bg)";
+        bar.style.color = "var(--gold)";
+        bar.textContent = `⚠️ 賠率核對提示：\n• ${formCheck.warnings.join("\n• ")}`;
+      }
+    } else if (bar && bar.dataset.source === "form-check") {
+      bar.style.display = "none";
+      bar.dataset.source = "";
+    }
 
     if (STATIC_SNAPSHOT) {
       const an = simulateStaticMatch(
@@ -3051,7 +3111,11 @@ function compressImageToBase64(file, maxWidth = 1280, quality = 0.85) {
   });
 }
 
-function findLeagueAndTeamsFromNames(rawHome, rawAway) {
+function findLeagueAndTeamsFromNames(rawHome, rawAway, rawLeague = null) {
+  // Strict gender hard-isolation: NEVER map female competitions/teams onto senior men's leagues
+  if (detectGenderJS(rawHome, rawAway, rawLeague) === "female") {
+    return null;
+  }
   const norm = (s) => String(s || "").toLowerCase().replace(/[\s\-_.'()（）]/g, "");
   const hq = norm(rawHome);
   const aq = norm(rawAway);
@@ -3094,11 +3158,464 @@ function findLeagueAndTeamsFromNames(rawHome, rawAway) {
   return best;
 }
 
+const ANALYZER_ODDS_INPUT_IDS = [
+  "an-odd-h", "an-odd-d", "an-odd-a",
+  "an-odd-o25", "an-odd-u25",
+  "an-odd-ahh", "an-odd-aha",
+  "an-odd-co", "an-odd-cu",
+  "an-odd-ht-h", "an-odd-ht-d", "an-odd-ht-a",
+  "an-odd-ht-o", "an-odd-ht-u",
+];
+
+const ANALYZER_LINE_SELECT_DEFAULTS = {
+  "an-ou-line": "2.5",
+  "an-ah-line": "AUTO",
+  "an-corner-line": "AUTO",
+  "an-ht-ou-line": "AUTO",
+};
+
+const ANALYZER_DEFAULT_PLACEHOLDERS = {
+  "an-odd-h": "2.10",
+  "an-odd-d": "3.40",
+  "an-odd-a": "3.30",
+  "an-odd-o25": "1.85",
+  "an-odd-u25": "1.95",
+  "an-odd-ahh": "1.90",
+  "an-odd-aha": "1.92",
+  "an-odd-co": "1.85",
+  "an-odd-cu": "1.90",
+  "an-odd-ht-h": "2.45",
+  "an-odd-ht-d": "2.15",
+  "an-odd-ht-a": "4.20",
+  "an-odd-ht-o": "1.90",
+  "an-odd-ht-u": "1.85",
+};
+
+function clearFieldValidationStyles() {
+  for (const id of [...ANALYZER_ODDS_INPUT_IDS, ...Object.keys(ANALYZER_LINE_SELECT_DEFAULTS)]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.classList.remove("ocr-error-field", "ocr-warn-field", "ocr-missing-field");
+  }
+}
+
+function clearAnalyzerOddsFields(opts = {}) {
+  const { notify = false, keepStatusBar = false } = opts || {};
+  clearFieldValidationStyles();
+  for (const id of ANALYZER_ODDS_INPUT_IDS) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.value = "";
+      if (ANALYZER_DEFAULT_PLACEHOLDERS[id]) {
+        el.placeholder = ANALYZER_DEFAULT_PLACEHOLDERS[id];
+      }
+    }
+  }
+  for (const [selId, defVal] of Object.entries(ANALYZER_LINE_SELECT_DEFAULTS)) {
+    const sel = document.getElementById(selId);
+    if (sel) sel.value = defVal;
+  }
+  if (!keepStatusBar) {
+    const bar = document.getElementById("scan-status-bar");
+    if (bar) {
+      bar.style.display = "none";
+      bar.dataset.source = "";
+    }
+  }
+  if (notify) {
+    showToast("🗑️ 已清空所有盤口賠率欄位");
+  }
+}
+
+function bindAnalyzerOddsInputListeners() {
+  for (const id of [...ANALYZER_ODDS_INPUT_IDS, ...Object.keys(ANALYZER_LINE_SELECT_DEFAULTS)]) {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.ocrBound) continue;
+    el.dataset.ocrBound = "1";
+    const clearSelf = () => {
+      el.classList.remove("ocr-error-field", "ocr-warn-field", "ocr-missing-field");
+      if (ANALYZER_DEFAULT_PLACEHOLDERS[id] && el.placeholder === "未提供") {
+        el.placeholder = ANALYZER_DEFAULT_PLACEHOLDERS[id];
+      }
+      const bar = document.getElementById("scan-status-bar");
+      if (bar && bar.dataset.source === "ocr") {
+        bar.dataset.source = "edited";
+      }
+    };
+    el.addEventListener("input", clearSelf);
+    el.addEventListener("change", clearSelf);
+  }
+}
+
+function parseOcrOddValue(raw) {
+  if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 1.01 && raw <= 100.0 ? Number(raw.toFixed(2)) : null;
+  }
+  const s = String(raw).trim().replace(/^@/, "");
+  if (!s || /^null|none|n\/a|未提供|-$/i.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 1.01 && n <= 100.0 ? Number(n.toFixed(2)) : null;
+}
+
+function parseOcrLineValue(raw) {
+  if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? Math.round(raw * 100) / 100 : null;
+  }
+  const s = String(raw)
+    .trim()
+    .replace(/[\[\]()（）\s球角]/g, "")
+    .replace(/平手/g, "0");
+  if (!s || /^null|none|n\/a|未提供|auto|-$/i.test(s)) return null;
+  if (s.includes("/")) {
+    const parts = s.split("/");
+    if (parts.length === 2) {
+      const a = Number(parts[0]);
+      let b = Number(parts[1]);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        // Handle shorthand like "-0.5/1" meaning "-0.5/-1"
+        if (a < 0 && b > 0 && !parts[1].startsWith("+")) {
+          b = -b;
+        }
+        return Math.round(((a + b) / 2) * 100) / 100;
+      }
+    }
+    return null;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function readCurrentFormOdds() {
+  const getOdd = (id) => parseOcrOddValue(document.getElementById(id)?.value);
+  const getLine = (id) => {
+    const v = document.getElementById(id)?.value;
+    if (!v || v === "AUTO") return null;
+    return parseOcrLineValue(v);
+  };
+  const oddsO = getOdd("an-odd-o25");
+  const oddsU = getOdd("an-odd-u25");
+  return {
+    odds_h: getOdd("an-odd-h"),
+    odds_d: getOdd("an-odd-d"),
+    odds_a: getOdd("an-odd-a"),
+    ht_odds_h: getOdd("an-odd-ht-h"),
+    ht_odds_d: getOdd("an-odd-ht-d"),
+    ht_odds_a: getOdd("an-odd-ht-a"),
+    ou_line: (oddsO !== null || oddsU !== null) ? getLine("an-ou-line") : null,
+    odds_o: oddsO,
+    odds_u: oddsU,
+    ah_line: getLine("an-ah-line"),
+    odds_ahh: getOdd("an-odd-ahh"),
+    odds_aha: getOdd("an-odd-aha"),
+    corner_line: getLine("an-corner-line"),
+    odds_co: getOdd("an-odd-co"),
+    odds_cu: getOdd("an-odd-cu"),
+    ht_ou_line: getLine("an-ht-ou-line"),
+    ht_odds_o: getOdd("an-odd-ht-o"),
+    ht_odds_u: getOdd("an-odd-ht-u"),
+  };
+}
+
+function validateOddsSanity(clean) {
+  const errors = [];
+  const warnings = [];
+  const errorIds = new Set();
+  const warnIds = new Set();
+  const addErr = (msg, ids = []) => {
+    errors.push(msg);
+    ids.forEach((id) => errorIds.add(id));
+  };
+  const addWarn = (msg, ids = []) => {
+    warnings.push(msg);
+    ids.forEach((id) => warnIds.add(id));
+  };
+
+  // 1. Full-Time 1X2 (主客和 HAD)
+  const hadIds = ["an-odd-h", "an-odd-d", "an-odd-a"];
+  const hadArr = [clean.odds_h, clean.odds_d, clean.odds_a];
+  const hadCount = hadArr.filter((x) => x !== null).length;
+  if (hadCount > 0 && hadCount < 3) {
+    addErr("主客和 (1X2) 僅識別到部分賠率，請補齊或核對主/和/客三項數字。", hadIds);
+  } else if (hadCount === 3) {
+    const sumHad = 1 / clean.odds_h + 1 / clean.odds_d + 1 / clean.odds_a;
+    if (sumHad < 1.0 || sumHad > 1.28) {
+      addErr(
+        `主客和 (1X2) 隱含機率總和異常（${(sumHad * 100).toFixed(1)}%，正常應為 101%–128%），疑似錯讀其他盤口或欄位錯位，請手動核對！`,
+        hadIds
+      );
+    } else if (sumHad < 1.01 || sumHad > 1.22) {
+      addWarn(
+        `主客和 (1X2) 隱含機率總和為 ${(sumHad * 100).toFixed(1)}%（略偏離一般馬會 110%–118%），建議快速核對。`,
+        hadIds
+      );
+    }
+  }
+
+  // 2. Half-Time 1X2 (半場主客和 FHA)
+  const fhaIds = ["an-odd-ht-h", "an-odd-ht-d", "an-odd-ht-a"];
+  const fhaArr = [clean.ht_odds_h, clean.ht_odds_d, clean.ht_odds_a];
+  const fhaCount = fhaArr.filter((x) => x !== null).length;
+  if (fhaCount > 0 && fhaCount < 3) {
+    addErr("半場主客和 (FHA) 僅識別到部分賠率，請補齊或核對半場主/和/客。", fhaIds);
+  } else if (fhaCount === 3) {
+    const sumFha = 1 / clean.ht_odds_h + 1 / clean.ht_odds_d + 1 / clean.ht_odds_a;
+    if (sumFha < 1.0 || sumFha > 1.30) {
+      addErr(
+        `半場主客和 (FHA) 隱含機率總和異常（${(sumFha * 100).toFixed(1)}%，正常應為 101%–130%），疑似識別異常，請手動核對！`,
+        fhaIds
+      );
+    }
+    if (clean.ht_odds_d < 1.40) {
+      addWarn(
+        `半場和 (FHA) 賠率極低（${clean.ht_odds_d.toFixed(2)}），疑似即場走地賠率、錯配賽事或識別異常，請核對是否為賽前盤口！`,
+        fhaIds
+      );
+    }
+    if (
+      hadCount === 3 &&
+      Math.abs(clean.odds_h - clean.ht_odds_h) < 0.001 &&
+      Math.abs(clean.odds_d - clean.ht_odds_d) < 0.001 &&
+      Math.abs(clean.odds_a - clean.ht_odds_a) < 0.001
+    ) {
+      addErr("全場「主客和」與「半場主客和」賠率完全相同，疑似重複誤讀同一區塊，請手動核對！", [...hadIds, ...fhaIds]);
+    }
+  }
+
+  // 3. Asian Handicap (讓球 AH) — includes 3-way HHA (讓球主客和) confusion detector!
+  const ahIds = ["an-ah-line", "an-odd-ahh", "an-odd-aha"];
+  const hasAhOdds = clean.odds_ahh !== null || clean.odds_aha !== null;
+  if (hasAhOdds) {
+    if (clean.odds_ahh === null || clean.odds_aha === null) {
+      addErr("讓球 (AH) 僅識別到單邊賠率，請手動核對主讓/客受讓兩邊賠率。", ahIds);
+    } else {
+      const sumAh = 1 / clean.odds_ahh + 1 / clean.odds_aha;
+      if (sumAh < 0.99) {
+        addErr(
+          `讓球 (AH) 隱含機率總和過低（${(sumAh * 100).toFixed(1)}% < 100%），極可能誤讀了 3 選項「讓球主客和」（如主[-1]/和[-1]/客[+1]）而非 2 選項「讓球」！請手動核對。`,
+          ahIds
+        );
+      } else if (sumAh > 1.24) {
+        addErr(
+          `讓球 (AH) 隱含機率總和過高（${(sumAh * 100).toFixed(1)}%），疑似識別錯位，請手動核對！`,
+          ahIds
+        );
+      }
+      if (clean.ah_line === null) {
+        addWarn("已讀取讓球賠率但未識別到讓球盤口線，請手動選擇「主隊讓球盤 (AH)」。", ["an-ah-line"]);
+      } else if (clean.ah_line < -4.0 || clean.ah_line > 4.0) {
+        addErr(`讓球盤口線（${clean.ah_line}）超出合理範圍（-4 至 +4），請手動核對！`, ["an-ah-line"]);
+      }
+      // Cross-check AH direction against 1X2 favorite
+      if (hadCount === 3 && clean.ah_line !== null) {
+        if (clean.odds_h <= 1.75 && clean.ah_line > 0.01) {
+          addErr(
+            `主客和顯示主隊明顯熱門（主勝 ${clean.odds_h.toFixed(2)}），但讓球線為受讓（+${clean.ah_line}），方向矛盾，請核對正負號！`,
+            ["an-ah-line", "an-odd-h"]
+          );
+        } else if (clean.odds_a <= 1.75 && clean.ah_line < -0.01) {
+          addErr(
+            `主客和顯示客隊明顯熱門（客勝 ${clean.odds_a.toFixed(2)}），但讓球線為主讓（${clean.ah_line}），方向矛盾，請核對正負號！`,
+            ["an-ah-line", "an-odd-a"]
+          );
+        }
+      }
+    }
+  }
+
+  // 4. 2-way Over/Under markets: Full-Time OU, Corners, Half-Time FHL
+  const twoWaySpecs = [
+    {
+      name: "大小球 (OU)",
+      line: clean.ou_line,
+      o: clean.odds_o,
+      u: clean.odds_u,
+      minL: 0.5,
+      maxL: 7.5,
+      ids: ["an-ou-line", "an-odd-o25", "an-odd-u25"],
+    },
+    {
+      name: "角球大細 (CHL)",
+      line: clean.corner_line,
+      o: clean.odds_co,
+      u: clean.odds_cu,
+      minL: 4.5,
+      maxL: 18.5,
+      ids: ["an-corner-line", "an-odd-co", "an-odd-cu"],
+    },
+    {
+      name: "半場大細 (FHL)",
+      line: clean.ht_ou_line,
+      o: clean.ht_odds_o,
+      u: clean.ht_odds_u,
+      minL: 0.5,
+      maxL: 3.5,
+      ids: ["an-ht-ou-line", "an-odd-ht-o", "an-odd-ht-u"],
+    },
+  ];
+  for (const sp of twoWaySpecs) {
+    if (sp.o === null && sp.u === null) continue;
+    if (sp.o === null || sp.u === null) {
+      addErr(`${sp.name} 僅識別到單邊賠率，請手動補齊大/細兩邊數字。`, sp.ids);
+      continue;
+    }
+    const s2 = 1 / sp.o + 1 / sp.u;
+    if (s2 < 1.0 || s2 > 1.25) {
+      addErr(
+        `${sp.name} 隱含機率總和異常（${(s2 * 100).toFixed(1)}%，正常應為 101%–125%），疑似錯讀，請手動核對！`,
+        sp.ids
+      );
+    }
+    if (sp.line !== null && (sp.line < sp.minL || sp.line > sp.maxL)) {
+      addErr(`${sp.name} 盤口線（${sp.line}）超出合理範圍，請手動核對！`, [sp.ids[0]]);
+    }
+  }
+
+  return {
+    errors,
+    warnings,
+    errorIds: Array.from(errorIds),
+    warnIds: Array.from(warnIds),
+    ok: errors.length === 0,
+  };
+}
+
+function applyFieldValidationHighlights(check) {
+  for (const id of [...ANALYZER_ODDS_INPUT_IDS, ...Object.keys(ANALYZER_LINE_SELECT_DEFAULTS)]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.classList.remove("ocr-error-field", "ocr-warn-field");
+  }
+  for (const id of check?.warnIds || []) {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("ocr-warn-field");
+  }
+  for (const id of check?.errorIds || []) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.remove("ocr-warn-field");
+      el.classList.add("ocr-error-field");
+    }
+  }
+}
+
+function sanitizeAndValidateOcrResult(parsed) {
+  const KNOWN_MKTS = new Set(["HAD", "FHA", "OU", "AH", "CORNER", "FHL"]);
+  const rawVis = Array.isArray(parsed?.visible_markets)
+    ? parsed.visible_markets.map((x) => String(x || "").trim().toUpperCase()).filter((x) => KNOWN_MKTS.has(x))
+    : [];
+  const enforceVis = rawVis.length > 0;
+  const visSet = new Set(rawVis);
+  const allowMkt = (code) => !enforceVis || visSet.has(code);
+
+  const rawGender = String(parsed?.gender || "").trim().toLowerCase();
+  const detectedFromText = detectGenderJS(parsed?.league_name, parsed?.home_team, parsed?.away_team);
+  let resolvedGender = "unknown";
+  if (rawGender === "female" || detectedFromText === "female") {
+    resolvedGender = "female";
+  } else if (rawGender === "male" || detectedFromText === "male") {
+    resolvedGender = "male";
+  }
+
+  const clean = {
+    league_name: parsed?.league_name ? String(parsed.league_name).trim() : null,
+    gender: resolvedGender,
+    home_team: parsed?.home_team ? String(parsed.home_team).trim() : null,
+    away_team: parsed?.away_team ? String(parsed.away_team).trim() : null,
+    odds_h: allowMkt("HAD") ? parseOcrOddValue(parsed?.odds_h) : null,
+    odds_d: allowMkt("HAD") ? parseOcrOddValue(parsed?.odds_d) : null,
+    odds_a: allowMkt("HAD") ? parseOcrOddValue(parsed?.odds_a) : null,
+    ht_odds_h: allowMkt("FHA") ? parseOcrOddValue(parsed?.ht_odds_h ?? parsed?.fha_h) : null,
+    ht_odds_d: allowMkt("FHA") ? parseOcrOddValue(parsed?.ht_odds_d ?? parsed?.fha_d) : null,
+    ht_odds_a: allowMkt("FHA") ? parseOcrOddValue(parsed?.ht_odds_a ?? parsed?.fha_a) : null,
+    ou_line: allowMkt("OU") ? parseOcrLineValue(parsed?.ou_line) : null,
+    odds_o: allowMkt("OU") ? parseOcrOddValue(parsed?.odds_o) : null,
+    odds_u: allowMkt("OU") ? parseOcrOddValue(parsed?.odds_u) : null,
+    ah_line: allowMkt("AH") ? parseOcrLineValue(parsed?.ah_line) : null,
+    odds_ahh: allowMkt("AH") ? parseOcrOddValue(parsed?.odds_ahh) : null,
+    odds_aha: allowMkt("AH") ? parseOcrOddValue(parsed?.odds_aha) : null,
+    corner_line: allowMkt("CORNER") ? parseOcrLineValue(parsed?.corner_line) : null,
+    odds_co: allowMkt("CORNER") ? parseOcrOddValue(parsed?.odds_co) : null,
+    odds_cu: allowMkt("CORNER") ? parseOcrOddValue(parsed?.odds_cu) : null,
+    ht_ou_line: allowMkt("FHL") ? parseOcrLineValue(parsed?.ht_ou_line ?? parsed?.fhl_line) : null,
+    ht_odds_o: allowMkt("FHL") ? parseOcrOddValue(parsed?.ht_odds_o ?? parsed?.fhl_o) : null,
+    ht_odds_u: allowMkt("FHL") ? parseOcrOddValue(parsed?.ht_odds_u ?? parsed?.fhl_u) : null,
+  };
+
+  // Clear stray line values when their paired odds are completely absent
+  if (clean.odds_o === null && clean.odds_u === null) clean.ou_line = null;
+  if (clean.odds_ahh === null && clean.odds_aha === null) clean.ah_line = null;
+  if (clean.odds_co === null && clean.odds_cu === null) clean.corner_line = null;
+  if (clean.ht_odds_o === null && clean.ht_odds_u === null) clean.ht_ou_line = null;
+
+  const detectedMarkets = [];
+  const missingMarkets = [];
+  const mktChecks = [
+    {
+      code: "HAD",
+      label: "主客和",
+      present: clean.odds_h !== null || clean.odds_d !== null || clean.odds_a !== null,
+      missingIds: ["an-odd-h", "an-odd-d", "an-odd-a"],
+    },
+    {
+      code: "FHA",
+      label: "半場主客和",
+      present: clean.ht_odds_h !== null || clean.ht_odds_d !== null || clean.ht_odds_a !== null,
+      missingIds: ["an-odd-ht-h", "an-odd-ht-d", "an-odd-ht-a"],
+    },
+    {
+      code: "AH",
+      label: "讓球",
+      present: clean.odds_ahh !== null || clean.odds_aha !== null,
+      missingIds: ["an-odd-ahh", "an-odd-aha"],
+    },
+    {
+      code: "OU",
+      label: "大小球",
+      present: clean.odds_o !== null || clean.odds_u !== null,
+      missingIds: ["an-odd-o25", "an-odd-u25"],
+    },
+    {
+      code: "CORNER",
+      label: "角球",
+      present: clean.odds_co !== null || clean.odds_cu !== null,
+      missingIds: ["an-odd-co", "an-odd-cu"],
+    },
+    {
+      code: "FHL",
+      label: "半場大細",
+      present: clean.ht_odds_o !== null || clean.ht_odds_u !== null,
+      missingIds: ["an-odd-ht-o", "an-odd-ht-u"],
+    },
+  ];
+
+  const missingFieldIds = [];
+  for (const mc of mktChecks) {
+    if (mc.present) {
+      detectedMarkets.push(mc.label);
+    } else {
+      missingMarkets.push(mc.label);
+      missingFieldIds.push(...mc.missingIds);
+    }
+  }
+
+  const sanity = validateOddsSanity(clean);
+  return {
+    clean,
+    detectedMarkets,
+    missingMarkets,
+    missingFieldIds,
+    ...sanity,
+  };
+}
+
 function setSelectClosestNumeric(selId, numVal) {
   const sel = document.getElementById(selId);
   if (!sel || numVal === null || numVal === undefined || Number.isNaN(Number(numVal))) return false;
   const target = Number(numVal);
   const match = Array.from(sel.options).find((o) => {
+    if (o.value === "AUTO" || o.value === "") return false;
     const v = Number(o.value);
     return Number.isFinite(v) && Math.abs(v - target) < 0.02;
   });
@@ -3143,15 +3660,25 @@ function extractJsonFromText(rawText) {
 }
 
 async function callOpenRouterVision(apiKey, dataUrl) {
-  const prompt = `請從呢張香港賽馬會（HKJC）或足球賠率截圖中提取隊名與賠率，直接輸出純 JSON（唔好解釋）：
-{"home_team":null,"away_team":null,"odds_h":null,"odds_d":null,"odds_a":null,"ou_line":null,"odds_o":null,"odds_u":null,"ah_line":null,"odds_ahh":null,"odds_aha":null,"corner_line":null,"odds_co":null,"odds_cu":null}
-規則：
-- home_team/away_team：圖中主隊與客隊名（中文或英文）
-- odds_h/odds_d/odds_a：主客和（主/和/客）十進制賠率數字
-- ou_line：大小球盤口（2.5填2.5，2/2.5填2.25，2.5/3填2.75，1.5/2填1.75，3/3.5填3.25）；odds_o大球賠率，odds_u細球賠率
-- ah_line：主隊讓球線（讓半球填-0.5，讓平/半[0/-0.5]填-0.25，讓半/一[-0.5/-1]填-0.75，受讓半球[+0.5]填0.5，平手[0]填0）；odds_ahh主讓球賠率，odds_aha客讓球賠率
-- corner_line：角球線（如9.5/10.5）；odds_co大角賠率，odds_cu細角賠率
-- 睇唔到嘅欄位保持 null，所有賠率必須係純數字。`;
+  const prompt = `請從呢張香港賽馬會（HKJC）足球賠率截圖中精準提取聯賽、性別、隊名與「實際顯示於畫面內」嘅賠率，直接輸出純 JSON（唔好加任何解釋或 Markdown）：
+{"league_name":null,"gender":"unknown","home_team":null,"away_team":null,"visible_markets":[],"odds_h":null,"odds_d":null,"odds_a":null,"ht_odds_h":null,"ht_odds_d":null,"ht_odds_a":null,"ou_line":null,"odds_o":null,"odds_u":null,"ah_line":null,"odds_ahh":null,"odds_aha":null,"corner_line":null,"odds_co":null,"odds_cu":null,"ht_ou_line":null,"ht_odds_o":null,"ht_odds_u":null}
+
+嚴格規則（必須 100% 遵守）：
+1. 【嚴禁猜測或補全】只可填寫截圖中「親眼見到明確區塊標題同完整賠率數字」嘅盤口。截圖無顯示、捲出畫面外、或者只有標題未見賠率數字嘅區塊，對應欄位必須全部保持 null，絕對不可自行推測、估算或套用常見賠率！
+2. visible_markets：只列出截圖內實際見到完整賠率數字嘅區塊代號（僅限從 ["HAD","FHA","OU","AH","CORNER","FHL"] 選擇）；未出現嘅區塊唔好加入，對應欄位必須全部為 null。
+3. 【嚴格性別識別（不可簡化隊名）】：
+   - league_name：畫面顯示嘅聯賽名稱（如「澳洲職業聯賽」「女子澳洲職業聯賽」「英超」等）。
+   - home_team / away_team：畫面頂部 [主] 與 [客] 嘅隊名（必須完整保留原文，例如「FC悉尼女足」「Sydney FC (W)」絕不可刪走「女足」「女子」「(W)」）。
+   - gender：凡聯賽名或隊名出現「女足」「女子」「女聯」「女盃」「Women」「ALW」「(W)」「WSL」等任何女子標記，必須輸出 "female"；明確男足賽事輸出 "male"；無法判斷則輸出 "unknown"。
+4. 【嚴格核對每個區塊標題，絕不可混淆】：
+   - HAD（odds_h / odds_d / odds_a）：只限標題為「主客和」嘅 3 個數字（主隊勝 / 和 / 客隊勝）。
+   - FHA（ht_odds_h / ht_odds_d / ht_odds_a）：只限標題為「半場主客和」嘅 3 個數字（主隊勝 / 和 / 客隊勝）。切勿同全場「主客和」混淆。
+   - 【極重要・必須完全忽略「讓球主客和」】：HKJC 嘅「讓球主客和」有 3 個選項（主隊勝[-1] / 和[-1] / 客隊勝[+1] 或 [-2]/[+2]），絕對唔係亞洲讓球盤 (AH)！必須完全跳過，切勿填入 ah_line / odds_ahh / odds_aha 或 odds_h/d/a！
+   - AH（ah_line / odds_ahh / odds_aha）：只限標題為「讓球」（只有 2 個選項：左邊主隊勝[讓球線]、右邊客隊勝[受讓線]，無「和」選項；亦唔係「半場讓球」）。ah_line 必須係主隊角度數字：[-0.5/-1] 填 -0.75，[0/-0.5] 填 -0.25，[-0.5] 填 -0.5，[-1] 填 -1，[-1/-1.5] 填 -1.25，[0] 填 0，[+0.5] 填 0.5，[+0.5/+1] 填 0.75；odds_ahh 為左邊主隊賠率，odds_aha 為右邊客隊賠率。
+   - OU（ou_line / odds_o / odds_u）：只限標題為「入球大細」或「大小球」（非「半場入球大細」）。例：2.5 填 2.5，2/2.5 填 2.25，2.5/3 填 2.75，3/3.5 填 3.25；截圖無此區塊則三個全填 null。
+   - CORNER（corner_line / odds_co / odds_cu）：只限標題為「開出角球大細」或「角球大細」；截圖無此區塊則三個全填 null。
+   - FHL（ht_ou_line / ht_odds_o / ht_odds_u）：只限標題為「半場入球大細」或「半場大細」（例：0.5/1 填 0.75，1 填 1，1/1.5 填 1.25，1.5 填 1.5）；截圖無此區塊則三個全填 null。
+5. 所有賠率必須係大於 1.0 嘅純十進制數字，切勿誤讀時間（14:31）、金額（$10）、日期或賽事編號（FB1126）。`;
 
   let lastErr = "未知錯誤";
   for (const model of OR_FREE_VISION_MODELS) {
@@ -3227,28 +3754,56 @@ async function handleScreenshotUpload(ev) {
   btn.innerHTML = `<span class="spinner"></span><span>AI 辨識截圖中...</span>`;
   if (bar) {
     bar.style.display = "block";
+    bar.dataset.source = "ocr";
+    bar.style.background = "var(--sky-bg)";
+    bar.style.color = "var(--accent)";
     bar.textContent = "📸 正在壓縮截圖並呼叫 OpenRouter 免費視覺模型辨識馬會賠率...";
   }
 
   try {
     await ensureReady();
-    const dataUrl = await compressImageToBase64(file, 1280, 0.85);
+    const dataUrl = await compressImageToBase64(file, 1280, 0.9);
     const { parsed, model } = await callOpenRouterVision(apiKey, dataUrl);
+    const validated = sanitizeAndValidateOcrResult(parsed);
+    const c = validated.clean;
+
+    // 0. Strict gender hard-isolation BEFORE clearing or overwriting ANY form field!
+    const currentLeague = document.getElementById("an-league")?.value || "";
+    const expectedGender = getLeagueExpectedGenderJS(currentLeague);
+    if (!isGenderCompatibleJS(expectedGender, c.gender)) {
+      const matchHint = [c.league_name, c.home_team && c.away_team ? `${c.home_team} vs ${c.away_team}` : (c.home_team || c.away_team)]
+        .filter(Boolean)
+        .join("｜");
+      const blockMsg =
+        `🚫 性別不符已阻擋自動填表：截圖偵測為女子賽事（${matchHint || "女足／女子聯賽"}），` +
+        `與目前男足表單（${currentLeague || "男足聯賽"}）不符，已保留既有數值且不覆蓋！`;
+      if (bar) {
+        bar.style.background = "var(--rose-bg)";
+        bar.style.color = "var(--rose)";
+        bar.dataset.source = "gender-block";
+        bar.textContent = blockMsg;
+      }
+      showToast("🚫 截圖為女子賽事，已阻擋填入男足表單！", 5000);
+      return;
+    }
 
     // 1. Auto-match league + home/away teams if recognized
     let teamMatchedMsg = "";
-    if (parsed.home_team || parsed.away_team) {
-      const matched = findLeagueAndTeamsFromNames(parsed.home_team, parsed.away_team);
+    if (c.home_team || c.away_team) {
+      const matched = findLeagueAndTeamsFromNames(c.home_team, c.away_team, c.league_name);
       if (matched) {
         document.getElementById("an-league").value = matched.league;
         await loadAnalyzerTeams(matched.home, matched.away);
         teamMatchedMsg = `${zhTeam(matched.home)} vs ${zhTeam(matched.away)}`;
       } else {
-        teamMatchedMsg = `（辨識隊名：${parsed.home_team || "?"} vs ${parsed.away_team || "?"}，請手動確認下拉選單）`;
+        teamMatchedMsg = `（辨識隊名：${c.home_team || "?"} vs ${c.away_team || "?"}，請手動確認下拉選單）`;
       }
     }
 
-    // 2. Fill recognized odds fields
+    // 2. ALWAYS clear ALL previous match odds & line selects first so old values NEVER leak!
+    clearAnalyzerOddsFields({ keepStatusBar: true });
+
+    // 3. Fill ONLY markets actually present in the screenshot
     let filledCount = 0;
     const setNum = (id, v) => {
       const el = document.getElementById(id);
@@ -3257,23 +3812,87 @@ async function handleScreenshotUpload(ev) {
         filledCount++;
       }
     };
-    setNum("an-odd-h", parsed.odds_h);
-    setNum("an-odd-d", parsed.odds_d);
-    setNum("an-odd-a", parsed.odds_a);
-    if (setSelectClosestNumeric("an-ou-line", parsed.ou_line)) filledCount++;
-    setNum("an-odd-o25", parsed.odds_o);
-    setNum("an-odd-u25", parsed.odds_u);
-    if (setSelectClosestNumeric("an-ah-line", parsed.ah_line)) filledCount++;
-    setNum("an-odd-ahh", parsed.odds_ahh);
-    setNum("an-odd-aha", parsed.odds_aha);
-    if (setSelectClosestNumeric("an-corner-line", parsed.corner_line)) filledCount++;
-    setNum("an-odd-co", parsed.odds_co);
-    setNum("an-odd-cu", parsed.odds_cu);
+    setNum("an-odd-h", c.odds_h);
+    setNum("an-odd-d", c.odds_d);
+    setNum("an-odd-a", c.odds_a);
+    setNum("an-odd-ht-h", c.ht_odds_h);
+    setNum("an-odd-ht-d", c.ht_odds_d);
+    setNum("an-odd-ht-a", c.ht_odds_a);
+    if (c.odds_o !== null || c.odds_u !== null) {
+      if (setSelectClosestNumeric("an-ou-line", c.ou_line)) filledCount++;
+      setNum("an-odd-o25", c.odds_o);
+      setNum("an-odd-u25", c.odds_u);
+    }
+    if (c.odds_ahh !== null || c.odds_aha !== null) {
+      if (setSelectClosestNumeric("an-ah-line", c.ah_line)) filledCount++;
+      setNum("an-odd-ahh", c.odds_ahh);
+      setNum("an-odd-aha", c.odds_aha);
+    }
+    if (c.odds_co !== null || c.odds_cu !== null) {
+      if (setSelectClosestNumeric("an-corner-line", c.corner_line)) filledCount++;
+      setNum("an-odd-co", c.odds_co);
+      setNum("an-odd-cu", c.odds_cu);
+    }
+    if (c.ht_odds_o !== null || c.ht_odds_u !== null) {
+      if (setSelectClosestNumeric("an-ht-ou-line", c.ht_ou_line)) filledCount++;
+      setNum("an-odd-ht-o", c.ht_odds_o);
+      setNum("an-odd-ht-u", c.ht_odds_u);
+    }
 
-    if (bar) {
+    // 4. Explicitly mark markets NOT shown in screenshot as "未提供" (empty + dashed indicator)
+    for (const mid of validated.missingFieldIds) {
+      const el = document.getElementById(mid);
+      if (el && !el.value) {
+        el.placeholder = "未提供";
+        el.classList.add("ocr-missing-field");
+      }
+    }
+
+    // 5. Highlight any fields that failed numeric sanity checks
+    applyFieldValidationHighlights(validated);
+
+    const modelShort = model.split("/")[1] || model;
+    const detectedTxt = validated.detectedMarkets.length ? validated.detectedMarkets.join("、") : "無";
+    const missingTxt = validated.missingMarkets.length ? validated.missingMarkets.join("、") : "無";
+
+    if (filledCount === 0) {
+      if (bar) {
+        bar.style.background = "var(--rose-bg)";
+        bar.style.color = "var(--rose)";
+        bar.textContent = `⚠️ 截圖辨識異常（${modelShort}）：未能提取到任何有效賠率，已清空所有欄位，請重新截圖或手動輸入！`;
+      }
+      showToast("⚠️ 未能從截圖提取有效賠率，請手動輸入", 4500);
+      return;
+    }
+
+    if (validated.errors.length > 0) {
+      if (bar) {
+        bar.style.background = "var(--rose-bg)";
+        bar.style.color = "var(--rose)";
+        bar.textContent =
+          `⚠️ 識別異常，已暫停自動分析（${modelShort}）：${teamMatchedMsg}\n` +
+          `• 已填入：${detectedTxt}｜截圖未提供（已留空）：${missingTxt}\n` +
+          `• 異常項目（請手動核對標紅欄位後再按「⚡ 即時分析」）：\n  - ${[...validated.errors, ...validated.warnings].join("\n  - ")}`;
+      }
+      showToast("⚠️ 偵測到截圖賠率異常，請手動核對標紅欄位！", 5000);
+      return;
+    }
+
+    if (validated.warnings.length > 0) {
+      if (bar) {
+        bar.style.background = "var(--amber-bg)";
+        bar.style.color = "var(--gold)";
+        bar.textContent =
+          `⚠️ 截圖已填入（${modelShort}）：${teamMatchedMsg}\n` +
+          `• 已填入：${detectedTxt}｜截圖未提供（已留空）：${missingTxt}\n` +
+          `• 核對提示：${validated.warnings.join("；")}`;
+      }
+    } else if (bar) {
       bar.style.background = "var(--emerald-bg)";
       bar.style.color = "var(--emerald)";
-      bar.textContent = `✅ 截圖辨識成功（${model.split("/")[1] || model}）：${teamMatchedMsg}｜已自動填入 ${filledCount} 項盤口數據並即時完成分析！`;
+      bar.textContent =
+        `✅ 截圖辨識成功（${modelShort}）：${teamMatchedMsg}\n` +
+        `• 已填入（${filledCount} 項）：${detectedTxt}｜截圖未提供（已留空）：${missingTxt}`;
     }
 
     await runMatchAnalysis();
@@ -3403,6 +4022,7 @@ function parseHkjcCondLineJS(cond) {
 function extractFlatOddsFromHkjcMatchJS(rawMatch) {
   const out = {};
   for (const pool of rawMatch?.foPools || []) {
+    if (pool?.inplay === true) continue;
     const ot = String(pool?.oddsType || "").toUpperCase();
     const lines = (pool?.lines || []).filter((ln) => {
       const st = String(ln?.status || "").toUpperCase();
@@ -3474,18 +4094,120 @@ function extractFlatOddsFromHkjcMatchJS(rawMatch) {
   return out;
 }
 
-function teamMatchesHkjcObjJS(canonName, hkjcTeamObj) {
+function detectGenderJS(...texts) {
+  let foundMale = false;
+  for (const raw of texts) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    if (/女足|女子|女聯|女盃|女超/.test(s)) return "female";
+    if (/\(\s*w\s*\)|\b(women|women's|womens|ladies|female|girls|alw|wsl|uwcl|nwsl|w-league)\b/i.test(s)) {
+      return "female";
+    }
+    if (/男足|男子/.test(s) || /\(\s*m\s*\)|\b(men|men's|mens)\b/i.test(s)) {
+      foundMale = true;
+    }
+  }
+  return foundMale ? "male" : "unknown";
+}
+
+function getLeagueExpectedGenderJS(leagueCode) {
+  const code = String(leagueCode || "").trim().toUpperCase();
+  if (!code) return "male";
+  if (detectGenderJS(code) === "female") return "female";
+  return "male";
+}
+
+function isGenderCompatibleJS(expectedGender, actualGender) {
+  const exp = String(expectedGender || "male").toLowerCase();
+  const act = String(actualGender || "unknown").toLowerCase();
+  if (act === "female" && exp !== "female") return false;
+  if (exp === "female" && act === "male") return false;
+  return true;
+}
+
+function detectFixtureGenderJS(item) {
+  if (!item) return "unknown";
+  const explicit = String(item.gender || "").trim().toLowerCase();
+  const home = item.analysis?.home_team || item.home_team || "";
+  const away = item.analysis?.away_team || item.away_team || "";
+  const fromLabels = detectGenderJS(
+    item.league_zh,
+    item.tournament_zh,
+    item.tournament_code,
+    home,
+    away,
+    zhTeam(home),
+    zhTeam(away)
+  );
+  if (explicit === "female" || fromLabels === "female") return "female";
+  if (explicit === "male" || fromLabels === "male") return "male";
+  return "unknown";
+}
+
+function isNonSeniorMensHkjcLabelJS(text) {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  if (detectGenderJS(s) === "female") return true;
+  if (/青年|預備組|後備/.test(s)) return true;
+  if (/\b(u-?1[7-9]|u-?2[0-3]|youth|reserves?|b\s*team)\b/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+function isHkjcMatchInPlayJS(rawMatch) {
+  const st = String(rawMatch?.status || "").toUpperCase();
+  if (st.includes("INPLAY") || st.includes("IN_PLAY") || st === "LIVE" || st === "CLOSED" || st === "COMPLETED") {
+    return true;
+  }
+  const rr = rawMatch?.runningResult;
+  if (rr && (rr.homeScore !== null && rr.homeScore !== undefined || rr.awayScore !== null && rr.awayScore !== undefined)) {
+    return true;
+  }
+  const pools = rawMatch?.foPools || [];
+  if (pools.length && pools.every((p) => p?.inplay === true)) {
+    return true;
+  }
+  return false;
+}
+
+function teamMatchesHkjcObjJS(canonName, hkjcTeamObj, expectedGender = "male") {
   if (!canonName || !hkjcTeamObj) return false;
-  const zhCanon = zhTeam(canonName);
   const hCh = String(hkjcTeamObj.name_ch || "").trim();
   const hEn = String(hkjcTeamObj.name_en || "").trim();
-  if (hCh && zhCanon && (hCh === zhCanon || hCh.includes(zhCanon) || zhCanon.includes(hCh))) {
-    return true;
+  // Strict gender hard-isolation + youth/reserve block
+  const teamGender = detectGenderJS(hCh, hEn);
+  if (!isGenderCompatibleJS(expectedGender, teamGender)) {
+    return false;
+  }
+  if (expectedGender === "male" && (isNonSeniorMensHkjcLabelJS(hCh) || isNonSeniorMensHkjcLabelJS(hEn))) {
+    return false;
+  }
+  const zhCanon = zhTeam(canonName);
+  if (hCh && zhCanon) {
+    if (hCh === zhCanon) return true;
+    // Allow substring only when neither is a distinct city-rival club (e.g. 西悉尼流浪者 vs FC悉尼)
+    const minLen = Math.min(hCh.length, zhCanon.length);
+    if (minLen >= 3 && (hCh.includes(zhCanon) || zhCanon.includes(hCh))) {
+      const distinctPair =
+        (hCh.includes("西悉尼") !== zhCanon.includes("西悉尼")) ||
+        (hCh.includes("曼聯") !== zhCanon.includes("曼聯")) ||
+        (hCh.includes("曼城") !== zhCanon.includes("曼城")) ||
+        (hCh.includes("國米") !== zhCanon.includes("國米")) ||
+        (hCh.includes("國際米蘭") !== zhCanon.includes("國際米蘭"));
+      if (!distinctPair) return true;
+    }
   }
   const fCanon = foldTeamKeyJS(canonName);
   const fEn = foldTeamKeyJS(hEn);
-  if (fCanon && fEn && (fCanon === fEn || fCanon.includes(fEn) || fEn.includes(fCanon))) {
-    return true;
+  if (fCanon && fEn) {
+    if (fCanon === fEn) return true;
+    // Avoid short city-name collisions like "sydney" matching "western sydney wanderers"
+    const shorter = fCanon.length <= fEn.length ? fCanon : fEn;
+    const longer = fCanon.length <= fEn.length ? fEn : fCanon;
+    if (shorter.length >= 6 && shorter.split(" ").length >= 2 && longer.includes(shorter)) {
+      return true;
+    }
   }
   return false;
 }
@@ -3584,15 +4306,46 @@ async function fetchLiveFootballOddsFromWorker() {
       }
     }
 
-    const hkjcMatches = Object.values(mergedRaw);
+    let genderBlockedCount = 0;
+    const hkjcMatches = Object.values(mergedRaw).filter((hm) => {
+      if (isHkjcMatchInPlayJS(hm)) return false;
+      const t = hm?.tournament || {};
+      const hmGender = detectGenderJS(
+        t.code,
+        t.name_en,
+        t.name_ch,
+        hm.homeTeam?.name_en,
+        hm.homeTeam?.name_ch,
+        hm.awayTeam?.name_en,
+        hm.awayTeam?.name_ch
+      );
+      if (hmGender === "female") {
+        genderBlockedCount++;
+        return false;
+      }
+      if (
+        isNonSeniorMensHkjcLabelJS(t.code) ||
+        isNonSeniorMensHkjcLabelJS(t.name_en) ||
+        isNonSeniorMensHkjcLabelJS(t.name_ch)
+      ) {
+        return false;
+      }
+      hm._detectedGender = hmGender;
+      return true;
+    });
     let matchedCount = 0;
 
     for (const item of fixtures) {
       const an = item.analysis;
+      const expectedGender = getLeagueExpectedGenderJS(item.league);
+      if (!isGenderCompatibleJS(expectedGender, detectFixtureGenderJS(item))) {
+        continue;
+      }
       const hit = hkjcMatches.find(
         (hm) =>
-          teamMatchesHkjcObjJS(an.home_team, hm.homeTeam) &&
-          teamMatchesHkjcObjJS(an.away_team, hm.awayTeam)
+          isGenderCompatibleJS(expectedGender, hm._detectedGender || "unknown") &&
+          teamMatchesHkjcObjJS(an.home_team, hm.homeTeam, expectedGender) &&
+          teamMatchesHkjcObjJS(an.away_team, hm.awayTeam, expectedGender)
       );
       if (!hit) continue;
       const flat = extractFlatOddsFromHkjcMatchJS(hit);
@@ -3645,10 +4398,11 @@ async function fetchLiveFootballOddsFromWorker() {
     if (bar) {
       bar.style.background = matchedCount > 0 ? "var(--emerald-bg)" : "var(--amber-bg)";
       bar.style.color = matchedCount > 0 ? "var(--emerald)" : "var(--gold)";
+      const genderNote = genderBlockedCount > 0 ? `（已隔離 ${genderBlockedCount} 場女子賽事）` : "";
       bar.textContent =
         matchedCount > 0
-          ? `✅ 已直連馬會實盤（掃描 ${hkjcMatches.length} 場）：成功即時覆蓋 ${matchedCount} 場賽事之全場及半場 (FHA/FHL) 賠率並重算全部 EV 與風控！`
-          : `ℹ️ 已掃描馬會 ${hkjcMatches.length} 場實盤，但目前暫未對齊到本頁篩選範圍內之 16 項聯賽賽事。`;
+          ? `✅ 已直連馬會實盤（掃描 ${hkjcMatches.length} 場${genderNote}）：成功即時覆蓋 ${matchedCount} 場賽事之全場及半場 (FHA/FHL) 賠率並重算全部 EV 與風控！`
+          : `ℹ️ 已掃描馬會 ${hkjcMatches.length} 場實盤${genderNote}，但目前暫未對齊到本頁篩選範圍內之 16 項聯賽賽事。`;
     }
     showToast(`✅ 馬會實盤即時更新 ${matchedCount} 場！`);
   } catch (e) {
@@ -3670,6 +4424,7 @@ async function fetchLiveFootballOddsFromWorker() {
 window.addEventListener("DOMContentLoaded", async () => {
   refreshFbWorkerBadge();
   refreshKeyBadge();
+  bindAnalyzerOddsInputListeners();
   INIT_PROMISE = loadStatus();
   await INIT_PROMISE;
   await loadFixtures();
