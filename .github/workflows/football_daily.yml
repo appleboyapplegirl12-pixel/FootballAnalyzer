@@ -226,6 +226,70 @@ jobs:
           MIN_EV: ${{ inputs.min_ev || '0.06' }}
         run: python football_analyzer/telegram_notifier.py --min-ev "${MIN_EV}"
 
+      - name: Check Racing Schedule & Racecard Gate
+        id: racing_gate
+        if: (inputs.target == 'both' || inputs.target == 'racing') && (inputs.racing_mode == 'briefing' || inputs.racing_mode == 'both' || inputs.racing_mode == '')
+        env:
+          HKJC_PROXY_URL: ${{ secrets.HKJC_PROXY_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          HKT = timezone(timedelta(hours=8))
+          today_str = datetime.now(HKT).strftime("%Y-%m-%d")
+
+          probe = {}
+          try:
+              proc = subprocess.run(
+                  [sys.executable, "racing_analyzer/data_fetcher.py", "--probe-race-day", "--no-sync-racecard", "--json"],
+                  capture_output=True,
+                  text=True,
+                  timeout=45,
+              )
+              if proc.stdout.strip():
+                  probe = json.loads(proc.stdout)
+          except Exception as exc:
+              print(f"⚠️ 賽期探測發生例外（將保守略過賽馬簡報）：{exc}")
+
+          is_race_day = bool(probe.get("is_race_day"))
+          probe_races = int(probe.get("races_count") or 0)
+
+          rc_date = ""
+          rc_races = 0
+          rc_path = Path("racing_analyzer/data/racecard.json")
+          if rc_path.exists():
+              try:
+                  rc = json.loads(rc_path.read_text(encoding="utf-8"))
+                  rc_date = str((rc.get("meeting") or {}).get("date") or "").strip()[:10]
+                  rc_races = len(rc.get("races") or [])
+              except Exception:
+                  pass
+
+          rc_valid_today = bool(rc_date and rc_date >= today_str and rc_races > 0)
+          effective_races = probe_races if probe_races > 0 else (rc_races if rc_valid_today else 0)
+          allow_briefing = bool(is_race_day and effective_races > 0)
+
+          print(
+              f"賽馬簡報守門檢查 ({today_str} HKT)：is_race_day={is_race_day}, "
+              f"probe_races={probe_races}, racecard_date={rc_date or '-'}, "
+              f"racecard_races={rc_races}, allow_briefing={allow_briefing}"
+          )
+          if not allow_briefing:
+              print("⏭️ 今日非賽馬日或無有效場次，跳過賽馬排位簡報推播（不影響足球簡報）。")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write(f"is_race_day={'true' if is_race_day else 'false'}\n")
+                  f.write(f"races_count={effective_races}\n")
+                  f.write(f"allow_briefing={'true' if allow_briefing else 'false'}\n")
+          PY
+
       - name: Send HKJC Horse Racing Telegram Briefing / Review
         if: inputs.target == 'both' || inputs.target == 'racing'
         continue-on-error: true
@@ -235,9 +299,19 @@ jobs:
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ vars.RACING_PAGES_REPO || 'FootballAnalyzer' }}/racing/index.html?r=${{ github.run_id }}
           RACING_MODE: ${{ inputs.racing_mode || 'briefing' }}
           FORCE_REVIEW: ${{ inputs.force_review || false }}
+          ALLOW_BRIEFING: ${{ steps.racing_gate.outputs.allow_briefing || 'false' }}
         run: |
+          EFFECTIVE_MODE="${RACING_MODE}"
+          if [ "${RACING_MODE}" = "briefing" ] && [ "${ALLOW_BRIEFING}" != "true" ]; then
+            echo "⏭️ racing_gate 攔截：is_race_day=false 或場數為 0，跳過賽馬排位簡報推播。"
+            exit 0
+          fi
+          if [ "${RACING_MODE}" = "both" ] && [ "${ALLOW_BRIEFING}" != "true" ]; then
+            echo "⏭️ racing_gate 攔截：今日無有效賽馬排位，略過 briefing，僅執行 review。"
+            EFFECTIVE_MODE="review"
+          fi
           EXTRA_ARGS=""
           if [ "${FORCE_REVIEW}" = "true" ]; then
             EXTRA_ARGS="--force-review"
           fi
-          python racing_analyzer/telegram_notifier.py --mode "${RACING_MODE}" ${EXTRA_ARGS}
+          python racing_analyzer/telegram_notifier.py --mode "${EFFECTIVE_MODE}" ${EXTRA_ARGS}

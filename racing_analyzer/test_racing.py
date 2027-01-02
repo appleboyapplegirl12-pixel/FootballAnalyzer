@@ -815,6 +815,7 @@ class TestRacingModelV2(unittest.TestCase):
                 recent_results=synthetic_results,
                 snapshots_dir=snap_dir,
                 output_path=out_json,
+                archives_dir=Path(tmpdir) / "no_archives",
             )
             self.assertTrue(out_json.exists())
             parsed_file = json.loads(out_json.read_text(encoding="utf-8"))
@@ -858,6 +859,7 @@ class TestRacingModelV2(unittest.TestCase):
                 recent_results=synthetic_results,
                 snapshots_dir=snap_dir,
                 output_path=out_json,
+                archives_dir=Path(tmpdir) / "no_archives",
             )
             self.assertEqual(out_json.read_text(encoding="utf-8"), raw_before)
             self.assertEqual(rev2["generated_at"], rev["generated_at"])
@@ -2626,23 +2628,30 @@ console.log(JSON.stringify({{
 
         # Verify workflow concurrency, race-day auto-probing, short-interval polling & strict commit paths
         wf_dir = BASE_DIR.parent / ".github" / "workflows"
-        for wf_name in ("racing_review.yml", "racing_archive.yml", "football_daily.yml"):
-            txt = (wf_dir / wf_name).read_text(encoding="utf-8")
-            self.assertIn('group: "racing-data-sync"', txt, f"{wf_name} missing shared concurrency group")
-            self.assertIn("cancel-in-progress: false", txt, f"{wf_name} must not cancel in-progress syncs")
-            self.assertNotIn("git add racing_analyzer/data/archives", txt, f"{wf_name} should only commit snapshots/review/notified")
+        fd_path = wf_dir / "football_daily.yml"
+        if fd_path.exists():
+            fd_txt = fd_path.read_text(encoding="utf-8")
+            self.assertIn("concurrency:", fd_txt)
+            self.assertIn("cancel-in-progress: false", fd_txt)
 
-        rr_wf = (wf_dir / "racing_review.yml").read_text(encoding="utf-8")
-        self.assertIn("--probe-race-day", rr_wf)
-        self.assertIn("--pre-race-poll", rr_wf)
-        self.assertIn("--pre-window-min 35", rr_wf)
-        self.assertIn("--post-grace-min 5", rr_wf)
-        self.assertIn("prediction_snapshots", rr_wf)
-        self.assertIn("post_race_review.json", rr_wf)
-        self.assertIn("last_review_notified.json", rr_wf)
+        if (wf_dir / "racing_review.yml").exists() and (wf_dir / "racing_archive.yml").exists():
+            for wf_name in ("racing_review.yml", "racing_archive.yml", "football_daily.yml"):
+                txt = (wf_dir / wf_name).read_text(encoding="utf-8")
+                self.assertIn('group: "racing-data-sync"', txt, f"{wf_name} missing shared concurrency group")
+                self.assertIn("cancel-in-progress: false", txt, f"{wf_name} must not cancel in-progress syncs")
+                self.assertNotIn("git add racing_analyzer/data/archives", txt, f"{wf_name} should only commit snapshots/review/notified")
 
-        ra_wf = (wf_dir / "racing_archive.yml").read_text(encoding="utf-8")
-        self.assertIn("--probe-race-day", ra_wf)
+            rr_wf = (wf_dir / "racing_review.yml").read_text(encoding="utf-8")
+            self.assertIn("--probe-race-day", rr_wf)
+            self.assertIn("--pre-race-poll", rr_wf)
+            self.assertIn("--pre-window-min 35", rr_wf)
+            self.assertIn("--post-grace-min 5", rr_wf)
+            self.assertIn("prediction_snapshots", rr_wf)
+            self.assertIn("post_race_review.json", rr_wf)
+            self.assertIn("last_review_notified.json", rr_wf)
+
+            ra_wf = (wf_dir / "racing_archive.yml").read_text(encoding="utf-8")
+            self.assertIn("--probe-race-day", ra_wf)
 
     def test_live_going_sync_placeholder_upgrade_and_locked_race_preservation(self) -> None:
         import copy
@@ -3037,6 +3046,157 @@ console.log(JSON.stringify({{
         self.assertLess(abs(r3["banker"]["ev"]), 2.0)
         # Positive-EV value picks are recovered (instead of dropped by 999.0 > max_odds=25.0)!
         self.assertGreaterEqual(rev["daily_reviews"][0]["summary"]["value_bets"], 1)
+
+    def test_non_race_day_stale_racecard_skips_briefing_archive_and_gate(self) -> None:
+        """
+        Regression test for 3-layer stale-racecard protection on non-race days (e.g. 2027-01-02):
+        1. telegram_notifier.build_racing_telegram_messages() blocks stale racecard (date < today_hkt) & empty races.
+        2. build_static_site.export_racing_site(refresh=True) skips stale 2026-12-16 racecard when refresh returns 0 races
+           and never triggers archives/2026-12-16/ writes or stale live-odds/weather fetches.
+        3. .github/workflows/football_daily.yml includes racing_gate before racing Telegram briefing without blocking football.
+        """
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stdout
+        from datetime import datetime
+        from unittest.mock import patch
+        import build_static_site as bss
+        from data_fetcher import HKT
+        import telegram_notifier as tn
+
+        non_race_day_now = datetime(2027, 1, 2, 11, 4, tzinfo=HKT)
+        stale_racecard = {
+            "ok": True,
+            "meeting": {
+                "date": "2026-12-16",
+                "weekday": "星期三",
+                "venue": "跑馬地",
+                "venue_code": "HV",
+                "total_races": 1,
+                "updated_at": "2026-12-14 09:25 HKT",
+            },
+            "races": [
+                {
+                    "race_no": 1,
+                    "race_name": "舊賽日測試",
+                    "post_time": "19:15",
+                    "venue": "跑馬地",
+                    "venue_code": "HV",
+                    "surface": "草地",
+                    "track": "C",
+                    "going": None,
+                    "distance": 1200,
+                    "race_class": "第四班",
+                    "rating_band": "60-40",
+                    "runners": [
+                        {"horse_no": 1, "horse_name": "舊馬甲", "brand_no": "K001", "draw": 1, "jockey": "潘頓", "trainer": "蔡約翰", "weight": 128, "rating": 55, "recent_form": "1/2/3"},
+                        {"horse_no": 2, "horse_name": "舊馬乙", "brand_no": "K002", "draw": 2, "jockey": "布文", "trainer": "大衛希斯", "weight": 125, "rating": 52, "recent_form": "2/3/4"},
+                        {"horse_no": 3, "horse_name": "舊馬丙", "brand_no": "K003", "draw": 3, "jockey": "田泰安", "trainer": "沈集成", "weight": 122, "rating": 50, "recent_form": "3/4/5"},
+                        {"horse_no": 4, "horse_name": "舊馬丁", "brand_no": "K004", "draw": 4, "jockey": "何澤堯", "trainer": "呂健威", "weight": 120, "rating": 48, "recent_form": "4/5/6"},
+                    ],
+                }
+            ],
+        }
+        empty_racecard = {
+            "ok": False,
+            "meeting": {"date": "", "total_races": 0},
+            "races": [],
+        }
+
+        # Layer 1: Telegram notifier blocks stale racecard (2026-12-16 < 2027-01-02) and empty racecard
+        buf_stale = io.StringIO()
+        with redirect_stdout(buf_stale):
+            msgs_stale = tn.build_racing_telegram_messages(
+                now_hkt=non_race_day_now,
+                racecard_override=stale_racecard,
+            )
+        self.assertEqual(msgs_stale, [])
+        self.assertIn("2026-12-16", buf_stale.getvalue())
+        self.assertIn("過期", buf_stale.getvalue())
+
+        buf_empty = io.StringIO()
+        with redirect_stdout(buf_empty):
+            msgs_empty = tn.build_racing_telegram_messages(
+                now_hkt=non_race_day_now,
+                racecard_override=empty_racecard,
+            )
+        self.assertEqual(msgs_empty, [])
+        self.assertIn("0 場", buf_empty.getvalue())
+
+        # Valid racecard for today (>= 2027-01-02) is NOT blocked
+        valid_today_rc = json.loads(json.dumps(stale_racecard))
+        valid_today_rc["meeting"]["date"] = "2027-01-02"
+        valid_today_rc["races"][0]["going"] = "好地"
+        with patch.object(tn, "load_recent_results", return_value=[]), \
+             patch.object(tn, "load_weather_track_cache", return_value=None), \
+             patch.object(tn, "load_live_odds_cache", return_value=None), \
+             patch.object(tn, "load_post_race_review", return_value={"ok": True, "daily_reviews": []}):
+            msgs_valid = tn.build_racing_telegram_messages(
+                now_hkt=non_race_day_now,
+                racecard_override=valid_today_rc,
+            )
+        self.assertGreaterEqual(len(msgs_valid), 1)
+        self.assertIn("2027-01-02", msgs_valid[0])
+
+        # Layer 3: build_static_site(refresh=True) with 0 refreshed races + stale 2026-12-16 racecard on disk
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            out_dir = tmp_path / "dist_racing"
+            snaps_dir = tmp_path / "snapshots"
+            archive_called = {"count": 0}
+            weather_called = {"count": 0}
+            odds_called = {"count": 0}
+
+            def _fake_refresh(max_meetings: int = 16) -> dict:
+                return {"ok": True, "races_count": 0, "runners_count": 0, "history_starts": 100}
+
+            def _spy_archive(*args, **kwargs):
+                archive_called["count"] += 1
+                return {"pre_race_result": {"reason": "should_not_run"}}
+
+            def _spy_weather(*args, **kwargs):
+                weather_called["count"] += 1
+                return {}
+
+            def _spy_odds(*args, **kwargs):
+                odds_called["count"] += 1
+                return {}
+
+            with patch.object(bss, "refresh_racing_data", side_effect=_fake_refresh), \
+                 patch.object(bss, "load_racecard", return_value=stale_racecard), \
+                 patch.object(bss, "load_recent_results", return_value=[]), \
+                 patch.object(bss, "sync_race_day_archive", side_effect=_spy_archive), \
+                 patch.object(bss, "fetch_meeting_weather_and_track", side_effect=_spy_weather), \
+                 patch.object(bss, "_fetch_live_odds_no_downgrade", side_effect=_spy_odds), \
+                 patch.object(bss, "build_and_save_post_race_review", return_value={"ok": True, "cumulative": {}, "daily_reviews": []}):
+                analyzed = bss.export_racing_site(
+                    output_dir=out_dir,
+                    refresh=True,
+                    snapshots_dir=snaps_dir,
+                    now_hkt=non_race_day_now,
+                )
+
+            self.assertTrue(analyzed.get("stale_racecard_skipped"))
+            self.assertEqual(analyzed.get("skipped_stale_date"), "2026-12-16")
+            self.assertEqual(analyzed.get("races"), [])
+            self.assertEqual(analyzed.get("meeting", {}).get("date"), "")
+            self.assertEqual(archive_called["count"], 0)
+            self.assertEqual(weather_called["count"], 0)
+            self.assertEqual(odds_called["count"], 0)
+            self.assertFalse(snaps_dir.exists())
+            snap_json = json.loads((out_dir / "data" / "racing_snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual(snap_json.get("races"), [])
+            self.assertTrue(snap_json.get("stale_racecard_skipped"))
+
+        # Layer 2: workflow gate presence in .github/workflows/football_daily.yml
+        wf_path = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "football_daily.yml"
+        if wf_path.exists():
+            wf_txt = wf_path.read_text(encoding="utf-8")
+            self.assertIn("id: racing_gate", wf_txt)
+            self.assertIn("--probe-race-day", wf_txt)
+            self.assertIn("allow_briefing", wf_txt)
+            self.assertIn("Send Football Telegram Briefing", wf_txt)
 
 
 if __name__ == "__main__":

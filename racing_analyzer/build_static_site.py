@@ -7,7 +7,7 @@ import json
 import shutil
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,16 @@ from weather_track import (
     normalize_going_label,
     save_weather_track_cache,
 )
+
+
+def _parse_iso_date(date_str: Any) -> date | None:
+    s = str(date_str or "").strip()[:10]
+    if not s:
+        return None
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
 
 def _load_locked_races_from_snapshot(
@@ -238,6 +248,7 @@ def export_racing_site(
     going_fetcher: Any = None,
     racecard_path: Path | None = None,
 ) -> dict[str, Any]:
+    refreshed_races_count: int | None = None
     if refresh and not odds_only:
         if reuse_racecard and (DATA_DIR / "racecard.json").exists():
             print(f"沿用已同步之 racecard.json，僅補充近 {max_meetings} 次賽馬日官方賽果...")
@@ -247,15 +258,17 @@ def export_racing_site(
         else:
             print(f"正在抓取香港賽馬會最新排位表與近 {max_meetings} 次賽馬日官方賽果...")
             summary = refresh_racing_data(max_meetings=max_meetings)
+            refreshed_races_count = int(summary.get("races_count") or 0)
             print(
-                f"賽馬數據同步完成：場數 {summary.get('races_count', 0)}，"
+                f"賽馬數據同步完成：場數 {refreshed_races_count}，"
                 f"參賽馬 {summary.get('runners_count', 0)} 匹，"
                 f"歷史賽果 {summary.get('history_starts', 0)} 匹次。"
             )
     elif odds_only:
         if not (DATA_DIR / "racecard.json").exists():
             print("odds-only 模式未見 racecard.json，自動刷新排位表與近期賽果...")
-            refresh_racing_data(max_meetings=max_meetings)
+            summary = refresh_racing_data(max_meetings=max_meetings)
+            refreshed_races_count = int(summary.get("races_count") or 0)
         elif not (DATA_DIR / "recent_results.json").exists():
             print("odds-only 模式未見 recent_results.json，補充抓取近期官方賽果...")
             fresh_res = fetch_recent_results(max_meetings=max_meetings)
@@ -264,6 +277,42 @@ def export_racing_site(
 
     racecard = load_racecard()
     results = load_recent_results()
+
+    now_dt = now_hkt.astimezone(HKT) if now_hkt is not None else datetime.now(HKT)
+    today_hkt = now_dt.date()
+    meeting = racecard.get("meeting") or {}
+    m_date = str(meeting.get("date") or "").strip()[:10]
+    m_dt = _parse_iso_date(m_date)
+    stale_racecard_skipped = False
+    skipped_stale_date = ""
+    if refreshed_races_count == 0 and (
+        not racecard.get("races") or (m_dt is not None and m_dt < today_hkt)
+    ):
+        stale_racecard_skipped = True
+        skipped_stale_date = m_date
+        if m_dt is not None and m_dt < today_hkt:
+            print(
+                f"⚠️ 馬會最新排位表抓取為 0 場，且現有 racecard.json 為過期賽日"
+                f"（{m_date} < 今日 {today_hkt.isoformat()} HKT），"
+                "略過過期排位建置、天氣掛牌、實盤抓飛與歸檔，僅更新賽後檢討與回測。"
+            )
+        else:
+            print("ℹ️ 馬會最新排位表目前為 0 場，略過排位建置與歸檔，僅更新賽後檢討與回測。")
+        racecard = {
+            "ok": False,
+            "stale_racecard_skipped": True,
+            "skipped_stale_date": skipped_stale_date,
+            "meeting": {
+                "date": "",
+                "weekday": "",
+                "venue": "",
+                "venue_code": "",
+                "total_races": 0,
+                "status": "no_upcoming_meeting",
+                "updated_at": now_dt.strftime("%Y-%m-%d %H:%M HKT"),
+            },
+            "races": [],
+        }
 
     meeting = racecard.get("meeting") or {}
     m_date = meeting.get("date") or ""
@@ -306,12 +355,12 @@ def export_racing_site(
             except Exception as exc:
                 print(f"寫回 racecard.json 場地掛牌略過：{exc}")
 
-    weather_track_payload = load_weather_track_cache()
+    weather_track_payload = load_weather_track_cache() if (m_date and race_nos) else None
     wt_has_placeholder = bool(
         weather_track_payload
         and is_placeholder_going(((weather_track_payload.get("track") or {}).get("turf_going")))
     )
-    if (refresh or odds_only) and (
+    if (refresh or odds_only) and m_date and race_nos and (
         not weather_track_payload
         or weather_track_payload.get("meeting_date") != m_date
         or (refresh and wt_has_placeholder)
@@ -323,8 +372,8 @@ def export_racing_site(
         except Exception as exc:
             print(f"天氣／賽道資料抓取略過（使用賽道規格庫）：{exc}")
 
-    # Guarantee structured track specs even in offline/cached builds
-    if not weather_track_payload or weather_track_payload.get("meeting_date") != m_date:
+    # Guarantee structured track specs even in offline/cached builds (only when there is an active meeting)
+    if m_date and race_nos and (not weather_track_payload or weather_track_payload.get("meeting_date") != m_date):
         races_list = racecard.get("races", [])
         turf_trks = [r.get("track") for r in races_list if r.get("surface") != "全天候跑道" and r.get("track")]
         dom_trk = turf_trks[0] if turf_trks else ("AWT" if any(r.get("surface") == "全天候跑道" for r in races_list) else "A")
@@ -354,7 +403,12 @@ def export_racing_site(
     # Always overlay latest live going onto weather_track_payload so cached '待掛牌' or stale going updates immediately
     live_turf_g = going_apply.get("turf_going") or live_going_info.get("turf_going") or ""
     live_awt_g = going_apply.get("awt_going") or live_going_info.get("awt_going") or ""
-    if live_turf_g or live_awt_g or live_going_info.get("penetrometer") is not None or live_going_info.get("clegg_hammer") is not None:
+    if weather_track_payload and (
+        live_turf_g
+        or live_awt_g
+        or live_going_info.get("penetrometer") is not None
+        or live_going_info.get("clegg_hammer") is not None
+    ):
         weather_track_payload, wt_changed = apply_live_going_to_weather_track(
             weather_track_payload,
             turf_going=live_turf_g,
@@ -370,6 +424,9 @@ def export_racing_site(
                 pass
 
     analyzed = analyze_full_meeting(racecard, results, weather_track=weather_track_payload)
+    if stale_racecard_skipped:
+        analyzed["stale_racecard_skipped"] = True
+        analyzed["skipped_stale_date"] = skipped_stale_date
 
     # Fetch or load live HKJC WIN/PLA odds (non-blocking & no-downgrade if pools haven't opened yet)
     live_odds_payload: dict[str, Any] | None = None
@@ -382,7 +439,7 @@ def export_racing_site(
             request_delay_sec=0.35,
             odds_client=odds_client,
         )
-    else:
+    elif m_date and race_nos:
         cached_odds = load_live_odds_cache()
         if cached_odds and cached_odds.get("date") == m_date:
             rc_scr_hash = analyzed.get("scratched_hash")
@@ -398,7 +455,9 @@ def export_racing_site(
     analyzed["backtest"] = run_walkforward_backtest(results)
 
     # Save immutable-safe pre-race snapshot (dynamic pool/result locking + early/last/snapshots odds)
-    if skip_archive:
+    if not race_nos or not m_date:
+        snap_save_res = {"reason": "skipped_no_upcoming_meeting"}
+    elif skip_archive:
         snap_save_res = {"reason": "skipped_already_archived"}
     elif snapshots_only:
         snap_save_res = save_prediction_snapshot(

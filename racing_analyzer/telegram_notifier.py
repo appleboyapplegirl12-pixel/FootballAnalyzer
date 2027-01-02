@@ -7,7 +7,7 @@ import html
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -112,13 +112,42 @@ def _append_url_hash(url: str | None, fragment: str) -> str | None:
     return f"{base}#{fragment}"
 
 
+def _parse_iso_date(date_str: Any) -> date | None:
+    s = str(date_str or "").strip()[:10]
+    if not s:
+        return None
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
 def build_racing_telegram_messages(
     dashboard_url: str | None = None,
     include_review_snippet: bool = True,
+    now_hkt: datetime | None = None,
+    racecard_override: dict[str, Any] | None = None,
 ) -> list[str]:
-    racecard = load_racecard()
+    racecard = racecard_override if racecard_override is not None else load_racecard()
+    now_dt = now_hkt.astimezone(HKT) if now_hkt is not None else datetime.now(HKT)
+    today_hkt = now_dt.date()
+    raw_races = racecard.get("races") or []
+    m_date = str((racecard.get("meeting") or {}).get("date") or "").strip()[:10]
+    m_dt = _parse_iso_date(m_date)
+    if not raw_races:
+        print("⏭️ 排位表為空（0 場），跳過發送賽馬排位簡報。")
+        return []
+    if m_dt is None:
+        print(f"⏭️ 排位表缺少有效賽日（date={m_date!r}），跳過發送賽馬排位簡報。")
+        return []
+    if m_dt < today_hkt:
+        print(
+            f"⏭️ 排位表賽日 {m_date} 已過期（早於今日 {today_hkt.isoformat()} HKT），"
+            "跳過發送舊賽日簡報。"
+        )
+        return []
+
     results = load_recent_results()
-    m_date = (racecard.get("meeting") or {}).get("date")
     cached_wt = load_weather_track_cache()
     wt_arg = cached_wt if (cached_wt and cached_wt.get("meeting_date") == m_date) else None
     analyzed = analyze_full_meeting(racecard, results, weather_track=wt_arg)
@@ -127,6 +156,7 @@ def build_racing_telegram_messages(
         analyzed = enrich_meeting_with_live_odds(analyzed, cached_odds)
     races = analyzed.get("races", [])
     if not races:
+        print("⏭️ 分析後無有效場次（0 場），跳過發送賽馬排位簡報。")
         return []
 
     rev_data = load_post_race_review()
