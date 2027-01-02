@@ -3198,6 +3198,15 @@ console.log(JSON.stringify({{
             self.assertIn("allow_briefing", wf_txt)
             self.assertIn("Send Football Telegram Briefing", wf_txt)
 
+        # Layer 4 (Frontend UI): app.js blocks stale meeting.date < today_hkt and shows non-race-day banner
+        app_js = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("isStaleMeetingDate", app_js)
+        self.assertIn("getTodayHKTDateStr", app_js)
+        self.assertIn("非賽日", app_js)
+        self.assertIn("等待下一賽日排位公布", app_js)
+        idx_html = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("app.js?v=14", idx_html)
+
 
 if __name__ == "__main__":
     unittest.main()

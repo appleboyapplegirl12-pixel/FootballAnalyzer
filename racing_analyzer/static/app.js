@@ -362,23 +362,32 @@ function compBadgeHtml(label) {
   return `<span class="comp-badge ${cls}">${esc(label)}</span>`;
 }
 
+function getTodayHKTDateStr() {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Hong_Kong",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value || "";
+    const m = parts.find((p) => p.type === "month")?.value || "";
+    const d = parts.find((p) => p.type === "day")?.value || "";
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch (_) {}
+  const hkt = new Date(Date.now() + 8 * 3600 * 1000);
+  return hkt.toISOString().slice(0, 10);
+}
+
+function isStaleMeetingDate(dateStr) {
+  const s = String(dateStr || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return s < getTodayHKTDateStr();
+}
+
 function renderAll() {
-  if (!RACING_DATA || !RACING_DATA.races?.length) {
-    document.getElementById("race-detail-container").innerHTML =
-      `<div class="card empty-state">馬會暫未公佈下一次賽馬日排位表（通常於賽前 2 日公佈）。</div>`;
-    safeRenderPostRaceReview();
-    renderBacktest();
-    return;
-  }
-
-  const m = RACING_DATA.meeting || {};
-  const hs = RACING_DATA.history_summary || {};
-  document.getElementById("race-status-pill").textContent = `☁️ 更新：${m.updated_at || "-"}`;
-  document.getElementById("kpi-meeting").textContent = `${m.date || "-"} ${m.venue || ""}`;
-  document.getElementById("kpi-meeting-sub").textContent = `${m.weekday || ""} · 官方排位表`;
-  document.getElementById("kpi-races-n").textContent = `${m.total_races || RACING_DATA.races.length} 場`;
-  document.getElementById("kpi-history-sub").textContent = `參考近 ${hs.meetings_analyzed || 0} 次賽日（${hs.total_starts || 0} 匹次）`;
-
+  const m = RACING_DATA?.meeting || {};
+  const hs = RACING_DATA?.history_summary || {};
   const mCount = hs.meetings_analyzed || 0;
   if (mCount) {
     const jTitle = document.getElementById("jockey-board-title");
@@ -386,6 +395,74 @@ function renderAll() {
     if (jTitle) jTitle.textContent = `🏇 騎師近 ${mCount} 次賽馬日戰績榜`;
     if (tTitle) tTitle.textContent = `📋 練馬師近 ${mCount} 次賽馬日戰績榜`;
   }
+
+  const meetingDate = String(m.date || "").trim().slice(0, 10);
+  const hasRaces = Boolean(RACING_DATA?.races?.length);
+  const staleMeeting = Boolean(
+    RACING_DATA?.stale_racecard_skipped || (meetingDate && isStaleMeetingDate(meetingDate))
+  );
+
+  if (!RACING_DATA || !hasRaces || staleMeeting) {
+    const updLabel = m.updated_at || RACING_DATA?.generated_at || `${getTodayHKTDateStr()} HKT`;
+    const statusPill = document.getElementById("race-status-pill");
+    if (statusPill) statusPill.textContent = `☁️ 更新：${updLabel}（非賽日）`;
+    const kpiMeeting = document.getElementById("kpi-meeting");
+    if (kpiMeeting) kpiMeeting.textContent = "非賽日／待公布";
+    const kpiMeetingSub = document.getElementById("kpi-meeting-sub");
+    if (kpiMeetingSub) kpiMeetingSub.textContent = "等待馬會公布下一賽日排位";
+    const kpiRaces = document.getElementById("kpi-races-n");
+    if (kpiRaces) kpiRaces.textContent = "0 場";
+    const kpiHistSub = document.getElementById("kpi-history-sub");
+    if (kpiHistSub) {
+      kpiHistSub.textContent = `參考近 ${hs.meetings_analyzed || 0} 次賽日（${hs.total_starts || 0} 匹次）`;
+    }
+    const kpiTop = document.getElementById("kpi-top-banker");
+    if (kpiTop) kpiTop.textContent = "暫無今期場次";
+    const kpiTopSub = document.getElementById("kpi-top-banker-sub");
+    if (kpiTopSub) kpiTopSub.textContent = "可先查看「賽後檢討」或「Walk-Forward 回測」";
+    const kpiPace = document.getElementById("kpi-race-pace");
+    if (kpiPace) kpiPace.textContent = "-";
+    const kpiPaceSub = document.getElementById("kpi-race-pace-sub");
+    if (kpiPaceSub) kpiPaceSub.textContent = "待下一賽日排位公布";
+
+    const wtCard = document.getElementById("weather-track-card");
+    if (wtCard) {
+      wtCard.style.display = "none";
+      wtCard.innerHTML = "";
+    }
+    const pills = document.getElementById("race-pills");
+    if (pills) pills.innerHTML = "";
+
+    const staleNote =
+      staleMeeting && (meetingDate || RACING_DATA?.skipped_stale_date)
+        ? `（已自動隱藏過期舊排位 ${esc(meetingDate || RACING_DATA?.skipped_stale_date)}）`
+        : "";
+    const detail = document.getElementById("race-detail-container");
+    if (detail) {
+      detail.innerHTML = `<div class="card empty-state" style="text-align:center; padding:28px 18px;">
+        <div style="font-size:18px; font-weight:800; margin-bottom:8px;">📅 非賽日 ／ 等待下一賽日排位公布</div>
+        <div style="font-size:13px; color:var(--text-muted); line-height:1.6; margin-bottom:14px;">
+          目前無最新有效賽馬日排位表（馬會通常於賽前 2 日公布排位與初盤）${staleNote}。<br/>
+          系統不會將過期舊排位當作今期場次顯示。
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="switchRaceTab('review')">📋 查看最近賽後檢討</button>
+      </div>`;
+    }
+    const bestEl = document.getElementById("best-bets-container");
+    if (bestEl) {
+      bestEl.innerHTML = `<div class="card empty-state">📅 非賽日 ／ 等待下一賽日排位公布，暫無今期重心精選。</div>`;
+    }
+    renderLeaderboards();
+    safeRenderPostRaceReview();
+    renderBacktest();
+    return;
+  }
+
+  document.getElementById("race-status-pill").textContent = `☁️ 更新：${m.updated_at || "-"}`;
+  document.getElementById("kpi-meeting").textContent = `${m.date || "-"} ${m.venue || ""}`;
+  document.getElementById("kpi-meeting-sub").textContent = `${m.weekday || ""} · 官方排位表`;
+  document.getElementById("kpi-races-n").textContent = `${m.total_races || RACING_DATA.races.length} 場`;
+  document.getElementById("kpi-history-sub").textContent = `參考近 ${hs.meetings_analyzed || 0} 次賽日（${hs.total_starts || 0} 匹次）`;
 
   const topB = RACING_DATA.best_bets?.[0];
   if (topB) {
